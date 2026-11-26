@@ -1,0 +1,24 @@
+{
+  "name": "afh",
+  "version": "0.1.0",
+  "description": "AlaminFlow Engineering Harness (AFH) — local-first, agent-agnostic engineering automation harness",
+  "type": "module",
+  "main": "dist/src/cli/index.js",
+  "bin": {
+    "afh": "dist/src/cli/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test dist/test/**/*.test.js",
+    "dev": "node --experimental-strip-types src/cli/index.ts",
+    "start": "node dist/src/cli/index.js"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.7.0"
+  }
+}

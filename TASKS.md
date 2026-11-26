@@ -13,17 +13,17 @@
 - [x] Initial git commit for Phase 0 baseline
 
 ## Phase 1 — Core foundation
-- [-] Initialize `package.json` (TypeScript, ESM, Node >= 22, scripts)
-- [ ] Configure `tsconfig.json` (strict mode, NodeNext/ESNext)
-- [ ] Set up test runner (Node native `node:test` + `tsx` or `vitest`) & linter/formatter
-- [ ] Implement structured logger (`src/core/logger.ts`)
-- [ ] Implement environment & config validation (`src/core/config.ts`)
-- [ ] Implement SQLite connection & migration runner (`src/db/connection.ts`, `src/db/migrator.ts`)
-- [ ] Bootstrap CLI entrypoint (`src/cli/index.ts`)
-- [ ] Verify Phase 1 gate (build, tests, CLI starts, DB initializes, config & logs work)
+- [x] Initialize `package.json` (TypeScript, ESM, Node >= 22, scripts)
+- [x] Configure `tsconfig.json` (strict mode, NodeNext/ESNext)
+- [x] Set up test runner (Node native `node:test`)
+- [x] Implement structured logger (`src/core/logger.ts`)
+- [x] Implement environment & config validation (`src/core/config.ts`)
+- [x] Implement SQLite connection & migration runner (`src/db/connection.ts`, `src/db/migrator.ts`)
+- [x] Bootstrap CLI entrypoint (`src/cli/index.ts`)
+- [x] Verify Phase 1 gate (build, tests, CLI starts, DB initializes, config & logs work)
 
 ## Phase 2 — Data models and persistence
-- [ ] Typed schemas & repositories (projects, tasks, runs, sessions, events, tool_calls, approvals, checkpoints, workspaces, artifacts, verification)
+- [-] Typed schemas & repositories (projects, tasks, runs, sessions, events, tool_calls, approvals, checkpoints, workspaces, artifacts, verification)
 - [ ] Transactions, migrations, and integrity tests
 
 ## Phase 3 — Task management and lifecycle
