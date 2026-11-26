@@ -61,8 +61,8 @@
 
 ## Phases 10–17 (Post-Release A)
 - [x] Phase 10 — Workflow and skills (`src/workflows/types.ts`, `src/workflows/registry.ts`, `test/phase10.test.ts`)
-- [-] Phase 11 — Git/workspaces and recovery
-- [ ] Phase 12 — Research and external integrations
+- [x] Phase 11 — Git/workspaces and recovery (`src/core/workspace-manager.ts`, `test/phase11.test.ts`)
+- [-] Phase 12 — Research and external integrations
 - [ ] Phase 13 — Memory and knowledge
 - [ ] Phase 14 — Observability and evaluation
 - [ ] Phase 15 — CLI and usability
