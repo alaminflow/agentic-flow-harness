@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 
 export interface ContextItem {
   relativePath: string;
@@ -13,6 +14,7 @@ export interface ContextBundle {
   rootPath: string;
   totalBytes: number;
   maxBytes: number;
+  gitStatusSummary?: string;
   items: ContextItem[];
 }
 
@@ -27,8 +29,12 @@ const IGNORED_DIRS = new Set([
   '.git',
   'dist',
   'build',
+  '.next',
+  '.nuxt',
   '.afh',
   'coverage',
+  '__pycache__',
+  'target',
 ]);
 
 const TEXT_EXTENSIONS = new Set([
@@ -36,6 +42,11 @@ const TEXT_EXTENSIONS = new Set([
   '.tsx',
   '.js',
   '.jsx',
+  '.mjs',
+  '.cjs',
+  '.py',
+  '.rs',
+  '.go',
   '.json',
   '.md',
   '.yaml',
@@ -43,6 +54,9 @@ const TEXT_EXTENSIONS = new Set([
   '.toml',
   '.sql',
   '.txt',
+  '.css',
+  '.html',
+  '.prisma',
 ]);
 
 function collectCandidateFiles(dir: string, rootDir: string, out: string[]): void {
@@ -56,10 +70,32 @@ function collectCandidateFiles(dir: string, rootDir: string, out: string[]): voi
       collectCandidateFiles(fullPath, rootDir, out);
     } else if (entry.isFile()) {
       const ext = path.extname(entry.name).toLowerCase();
-      if (TEXT_EXTENSIONS.has(ext) && entry.name !== 'package-lock.json') {
+      if (TEXT_EXTENSIONS.has(ext) && entry.name !== 'package-lock.json' && entry.name !== 'pnpm-lock.yaml') {
         out.push(path.relative(rootDir, fullPath));
       }
     }
+  }
+}
+
+function getModifiedGitFiles(rootPath: string): { summary?: string; modified: Set<string> } {
+  if (!fs.existsSync(path.join(rootPath, '.git'))) {
+    return { modified: new Set() };
+  }
+  try {
+    const out = execFileSync('git', ['status', '--short'], {
+      cwd: rootPath,
+      encoding: 'utf8',
+      timeout: 3000,
+    }).trim();
+    if (!out) return { modified: new Set() };
+    const modified = new Set<string>();
+    for (const line of out.split(/\r?\n/)) {
+      const filePart = line.slice(3).trim();
+      if (filePart) modified.add(filePart);
+    }
+    return { summary: out, modified };
+  } catch {
+    return { modified: new Set() };
   }
 }
 
@@ -76,6 +112,7 @@ export function retrieveContext(
 
   const candidates: string[] = [];
   collectCandidateFiles(rootPath, rootPath, candidates);
+  const gitInfo = getModifiedGitFiles(rootPath);
 
   const scored = candidates.map((relPath) => {
     const lower = relPath.toLowerCase();
@@ -86,9 +123,13 @@ export function retrieveContext(
       score += 5;
       reason = 'core project metadata';
     }
+    if (gitInfo.modified.has(relPath)) {
+      score += 8;
+      reason = 'modified in git working tree';
+    }
     for (const term of queryTerms) {
       if (lower.includes(term)) {
-        score += 10;
+        score += 20;
         reason = `matches query "${term}"`;
       }
     }
@@ -134,6 +175,22 @@ export function retrieveContext(
     rootPath,
     totalBytes,
     maxBytes,
+    ...(gitInfo.summary ? { gitStatusSummary: gitInfo.summary } : {}),
     items,
   };
+}
+
+/** Formats retrieved context items into a clean prompt section with file provenance. */
+export function formatContextForPrompt(bundle: ContextBundle): string {
+  const parts: string[] = [];
+  if (bundle.gitStatusSummary) {
+    parts.push(`Git working tree status:\n${bundle.gitStatusSummary}`);
+  }
+  for (const item of bundle.items) {
+    const note = item.truncated ? ' [truncated]' : '';
+    parts.push(
+      `--- File: ${item.relativePath} (${item.reason}${note}) ---\n${item.content}`
+    );
+  }
+  return parts.join('\n\n');
 }
