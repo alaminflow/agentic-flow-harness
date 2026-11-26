@@ -1,10 +1,31 @@
 #!/usr/bin/env node
+import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { AdapterRegistry } from '../adapters/registry.js';
 import { loadConfig, ConfigError } from '../core/config.js';
 import { Logger } from '../core/logger.js';
-import { MetricsCollector } from '../core/metrics.js';
-import { ProjectRegistry } from '../core/project-registry.js';
 import { openDatabase } from '../db/connection.js';
 import { runMigrations } from '../db/migrator.js';
+import { getBoolFlag, parseArgs } from './args.js';
+import {
+  handleApprove,
+  handleInit,
+  handleLogs,
+  handleMemory,
+  handlePlan,
+  handleProject,
+  handleReport,
+  handleResume,
+  handleRunOrQuick,
+  handleStatus,
+  handleStop,
+  handleTask,
+  handleUi,
+  handleVerify,
+  handleWorkflow,
+  handleWorkspaceOp,
+  type CliContext,
+} from './commands.js';
 
 const VERSION = '0.1.0';
 
@@ -14,31 +35,59 @@ function printHelp(): void {
 Usage:
   afh <command> [options]
 
-Commands:
-  doctor     Verify configuration, SQLite database, and migrations
-  status     Show system metrics from SQLite
-  projects   List registered projects
-  help       Show this help message
-  version    Show version
+Setup & Projects:
+  init [--name <name>]                 Initialize current repo (.afh/config.json)
+  project add|list|show|analyze        Manage registered repositories
+
+Tasks & Execution:
+  task create|list|show|cancel|depend  Manage bounded tasks & dependencies
+  plan <taskId>                        Analyze context & plan verification checks
+  run <taskId> [options]               Run task (--adapter opencode|claude|agy|mock, --worktree|--in-place)
+  quick "<prompt>" [options]           Create and run a bounded task in one command
+  resume <runId>                       Resume an interrupted or failed run
+  stop <runId>                         Stop an active run
+  verify [--project <name>]            Run verification checks standalone
+
+Worktrees & Safety:
+  diff <runId>                         Inspect git diff inside run's worktree
+  land <runId> [--force]               Apply worktree changes to repo and clean up
+  discard <runId>                      Discard worktree changes and clean up
+  approve list|accept|deny             Manage pending policy approvals
+
+Knowledge, Logs & UI:
+  memory add|approve|search|list|delete  Manage project knowledge & conventions
+  workflow list|show                     List workflows and loaded skills
+  logs [taskId]                          Show recent event logs
+  report <runId>                         Print Markdown run report
+  status                                 Show system metrics
+  doctor                                 Verify DB, migrations, and installed agent runtimes
+  ui [--port 4310]                       Start local web dashboard (127.0.0.1)
+  help | version                         Show help or version
+
+Global Options:
+  --json                                 Format output as JSON
 `);
 }
 
-export function runCli(argv: string[] = process.argv.slice(2)): number {
-  const command = argv[0] ?? 'help';
+export async function runCli(argv: string[] = process.argv.slice(2)): Promise<number> {
+  const args = parseArgs(argv);
+  const command = args.positionals[0] ?? 'help';
+  const json = getBoolFlag(args.flags, 'json');
 
-  if (command === '--help' || command === '-h' || command === 'help') {
+  if (command === '--help' || command === '-h' || command === 'help' || getBoolFlag(args.flags, 'help') || getBoolFlag(args.flags, 'h')) {
     printHelp();
     return 0;
   }
 
-  if (command === '--version' || command === '-v' || command === 'version') {
+  if (command === '--version' || command === '-v' || command === 'version' || getBoolFlag(args.flags, 'version') || getBoolFlag(args.flags, 'v')) {
     process.stdout.write(`afh v${VERSION}\n`);
     return 0;
   }
 
+  const cwd = process.cwd();
   let config;
   try {
-    config = loadConfig();
+    config = loadConfig(process.env, cwd);
   } catch (err) {
     if (err instanceof ConfigError) {
       process.stderr.write(`Configuration error: ${err.message}\n`);
@@ -48,52 +97,104 @@ export function runCli(argv: string[] = process.argv.slice(2)): number {
   }
 
   const logger = new Logger({ level: config.logLevel, json: config.logJson });
+  const db = openDatabase(config.dbPath);
 
-  if (command === 'doctor') {
-    const db = openDatabase(config.dbPath);
-    try {
-      const applied = runMigrations(db);
-      logger.info('AFH doctor check passed', {
-        homeDir: config.homeDir,
-        dbPath: config.dbPath,
-        newlyAppliedMigrations: applied.length,
-      });
+  try {
+    const applied = runMigrations(db);
+
+    if (command === 'doctor') {
+      const runtimes = await new AdapterRegistry().detectAll();
+      if (json) {
+        process.stdout.write(
+          JSON.stringify(
+            {
+              homeDir: config.homeDir,
+              dbPath: config.dbPath,
+              defaultAdapter: config.defaultAdapter,
+              defaultWorkspaceMode: config.defaultWorkspaceMode,
+              newlyAppliedMigrations: applied.length,
+              runtimes,
+            },
+            null,
+            2
+          ) + '\n'
+        );
+      } else {
+        logger.info('AFH doctor check passed', {
+          homeDir: config.homeDir,
+          dbPath: config.dbPath,
+          defaultAdapter: config.defaultAdapter,
+          newlyAppliedMigrations: applied.length,
+        });
+        for (const r of runtimes) {
+          process.stdout.write(
+            `  runtime ${r.name}: ${r.available ? `available (${r.version ?? 'ok'})` : 'not found'}\n`
+          );
+        }
+      }
       return 0;
-    } finally {
-      db.close();
     }
-  }
 
-  if (command === 'status') {
-    const db = openDatabase(config.dbPath);
-    try {
-      runMigrations(db);
-      const metrics = new MetricsCollector(db).collect();
-      process.stdout.write(JSON.stringify(metrics, null, 2) + '\n');
-      return 0;
-    } finally {
-      db.close();
+    const ctx: CliContext = { db, config, cwd, args, json };
+
+    switch (command) {
+      case 'init':
+        return await handleInit(ctx);
+      case 'project':
+        return await handleProject(ctx);
+      case 'task':
+        return await handleTask(ctx);
+      case 'plan':
+        return await handlePlan(ctx);
+      case 'run':
+        return await handleRunOrQuick(ctx, false);
+      case 'quick':
+        return await handleRunOrQuick(ctx, true);
+      case 'resume':
+        return await handleResume(ctx);
+      case 'stop':
+        return await handleStop(ctx);
+      case 'verify':
+        return await handleVerify(ctx);
+      case 'diff':
+        return await handleWorkspaceOp(ctx, 'diff');
+      case 'land':
+        return await handleWorkspaceOp(ctx, 'land');
+      case 'discard':
+        return await handleWorkspaceOp(ctx, 'discard');
+      case 'approve':
+        return await handleApprove(ctx);
+      case 'memory':
+        return await handleMemory(ctx);
+      case 'workflow':
+        return await handleWorkflow(ctx);
+      case 'logs':
+        return await handleLogs(ctx);
+      case 'report':
+        return await handleReport(ctx);
+      case 'status':
+        return await handleStatus(ctx);
+      case 'ui':
+        return await handleUi(ctx);
+      default:
+        process.stderr.write(`Unknown command: ${command}\n`);
+        printHelp();
+        return 1;
     }
+  } catch (err) {
+    process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`);
+    return 1;
+  } finally {
+    db.close();
   }
-
-  if (command === 'projects') {
-    const db = openDatabase(config.dbPath);
-    try {
-      runMigrations(db);
-      const projects = new ProjectRegistry(db).listProjects();
-      process.stdout.write(JSON.stringify(projects, null, 2) + '\n');
-      return 0;
-    } finally {
-      db.close();
-    }
-  }
-
-  process.stderr.write(`Unknown command: ${command}\n`);
-  printHelp();
-  return 1;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  const exitCode = runCli();
-  process.exitCode = exitCode;
+const isDirectRun =
+  process.argv[1] !== undefined &&
+  import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href;
+
+if (isDirectRun) {
+  runCli().then((code) => {
+    process.exitCode = code;
+  });
 }

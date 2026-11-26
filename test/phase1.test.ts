@@ -34,12 +34,12 @@ describe('Phase 1: Core Foundation', () => {
     }
   });
 
-  it('CLI help and version return exit code 0', () => {
-    assert.equal(runCli(['help']), 0);
-    assert.equal(runCli(['version']), 0);
+  it('CLI help and version return exit code 0', async () => {
+    assert.equal(await runCli(['help']), 0);
+    assert.equal(await runCli(['version']), 0);
   });
 
-  it('CLI unknown command returns exit code 1', () => {
-    assert.equal(runCli(['nonexistent']), 1);
+  it('CLI unknown command returns exit code 1', async () => {
+    assert.equal(await runCli(['nonexistent']), 1);
   });
 });

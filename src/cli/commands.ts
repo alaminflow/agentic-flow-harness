@@ -1,0 +1,635 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
+import { AdapterRegistry } from '../adapters/registry.js';
+import type { AfhConfig, WorkspaceMode } from '../core/config.js';
+import { MemoryStore, type MemoryEntry } from '../core/memory-store.js';
+import { MetricsCollector } from '../core/metrics.js';
+import { Orchestrator } from '../core/orchestrator.js';
+import { analyzeRepository, ProjectRegistry } from '../core/project-registry.js';
+import { TaskEngine } from '../core/task-engine.js';
+import { WorkspaceManager } from '../core/workspace-manager.js';
+import { createRepositories } from '../db/repositories.js';
+import type { ArtifactRecord, ProjectRecord, TaskRecord, TaskStatus, TaskType } from '../db/types.js';
+import { PolicyEngine } from '../policy/policy-engine.js';
+import { createUiServer } from '../ui/server.js';
+import { Verifier } from '../verification/verifier.js';
+import { loadSkillsFromDisk } from '../workflows/loader.js';
+import { registerDefaultWorkflows, WorkflowRegistry } from '../workflows/registry.js';
+import { getBoolFlag, getStringFlag, type ParsedArgs } from './args.js';
+
+export interface CliContext {
+  db: DatabaseSync;
+  config: AfhConfig;
+  cwd: string;
+  args: ParsedArgs;
+  json: boolean;
+}
+
+function outJson(data: unknown): void {
+  process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+}
+
+function resolveProject(db: DatabaseSync, cwd: string, projectArg?: string): ProjectRecord {
+  const reg = new ProjectRegistry(db);
+  if (projectArg) {
+    const found = reg.findByNameOrId(projectArg);
+    if (!found) throw new Error(`Project "${projectArg}" not found. Run "afh project list" or "afh init".`);
+    return found;
+  }
+  const canonicalCwd = fs.existsSync(cwd) ? fs.realpathSync(cwd) : cwd;
+  const byPath = createRepositories(db).projects.findByRootPath(canonicalCwd);
+  if (byPath) return byPath;
+
+  const all = reg.listProjects();
+  if (all.length === 1) return all[0]!;
+  throw new Error('No AFH project found for current directory. Run "afh init" or pass --project <name|id>.');
+}
+
+function resolveByPrefix<T extends { id: string }>(
+  rows: T[],
+  idOrPrefix: string,
+  label: string
+): T {
+  const exact = rows.find((r) => r.id === idOrPrefix);
+  if (exact) return exact;
+  const matches = rows.filter((r) => r.id.startsWith(idOrPrefix));
+  if (matches.length === 1) return matches[0]!;
+  if (matches.length > 1) {
+    throw new Error(`Ambiguous ${label} prefix "${idOrPrefix}" (${matches.length} matches).`);
+  }
+  throw new Error(`${label} "${idOrPrefix}" not found.`);
+}
+
+function findTaskByIdOrPrefix(db: DatabaseSync, idOrPrefix: string): TaskRecord {
+  const rows = db.prepare('SELECT * FROM tasks').all() as unknown as TaskRecord[];
+  return resolveByPrefix(rows, idOrPrefix, 'Task');
+}
+
+function findRunByIdOrPrefix(db: DatabaseSync, idOrPrefix: string) {
+  const rows = db.prepare('SELECT * FROM runs').all() as unknown as Array<{
+    id: string;
+    task_id: string;
+    status: string;
+    attempt: number;
+    adapter_name: string | null;
+    error_message: string | null;
+  }>;
+  return resolveByPrefix(rows, idOrPrefix, 'Run');
+}
+
+export async function handleInit(ctx: CliContext): Promise<number> {
+  const target = getStringFlag(ctx.args.flags, 'path') ?? ctx.cwd;
+  const name = getStringFlag(ctx.args.flags, 'name');
+  const res = new ProjectRegistry(ctx.db).initProject(target, { name });
+  if (ctx.json) {
+    outJson(res);
+  } else {
+    process.stdout.write(
+      `Initialized project "${res.project.name}" (${res.project.id})\n` +
+        `  Root: ${res.project.root_path}\n` +
+        `  Config: ${res.configPath} (${res.createdConfig ? 'created' : 'existing'})\n` +
+        `  Frameworks: ${res.profile.frameworks.join(', ') || 'none detected'}\n` +
+        `  Checks: ${res.profile.suggestedChecks.map((c) => c.name).join(', ') || 'none detected'}\n`
+    );
+  }
+  return 0;
+}
+
+export async function handleProject(ctx: CliContext): Promise<number> {
+  const sub = ctx.args.positionals[1] ?? 'list';
+  const reg = new ProjectRegistry(ctx.db);
+
+  if (sub === 'list') {
+    const list = reg.listProjects();
+    if (ctx.json) {
+      outJson(list);
+    } else if (list.length === 0) {
+      process.stdout.write('No projects registered. Run "afh init" inside a project.\n');
+    } else {
+      for (const p of list) {
+        process.stdout.write(`${p.id.slice(0, 8)}  ${p.name}  (${p.root_path})\n`);
+      }
+    }
+    return 0;
+  }
+
+  if (sub === 'add') {
+    const target = ctx.args.positionals[2] ?? ctx.cwd;
+    const name = getStringFlag(ctx.args.flags, 'name') ?? path.basename(path.resolve(target));
+    const proj = reg.registerProject(name, target);
+    if (ctx.json) outJson(proj);
+    else process.stdout.write(`Registered project "${proj.name}" (${proj.id})\n`);
+    return 0;
+  }
+
+  if (sub === 'show') {
+    const key = ctx.args.positionals[2];
+    const proj = resolveProject(ctx.db, ctx.cwd, key);
+    if (ctx.json) outJson(proj);
+    else process.stdout.write(JSON.stringify(proj, null, 2) + '\n');
+    return 0;
+  }
+
+  if (sub === 'analyze') {
+    const target = ctx.args.positionals[2] ?? ctx.cwd;
+    const profile = analyzeRepository(path.resolve(target));
+    if (ctx.json) outJson(profile);
+    else process.stdout.write(JSON.stringify(profile, null, 2) + '\n');
+    return 0;
+  }
+
+  process.stderr.write(`Unknown project subcommand: ${sub}\n`);
+  return 2;
+}
+
+export async function handleTask(ctx: CliContext): Promise<number> {
+  const sub = ctx.args.positionals[1] ?? 'list';
+  const engine = new TaskEngine(ctx.db);
+
+  if (sub === 'create') {
+    const title = getStringFlag(ctx.args.flags, 'title');
+    if (!title) {
+      process.stderr.write('Missing required flag: --title "<title>"\n');
+      return 2;
+    }
+    const proj = resolveProject(ctx.db, ctx.cwd, getStringFlag(ctx.args.flags, 'project'));
+    const description = getStringFlag(ctx.args.flags, 'description') ?? title;
+    const type = (getStringFlag(ctx.args.flags, 'type') ?? 'feature') as TaskType;
+    const criteria = getStringFlag(ctx.args.flags, 'criteria');
+    const priority = Number(getStringFlag(ctx.args.flags, 'priority') ?? 0);
+    const retryBudget = Number(getStringFlag(ctx.args.flags, 'retry') ?? ctx.config.defaultRetryBudget);
+
+    const task = engine.createTask({
+      projectId: proj.id,
+      title,
+      description,
+      type,
+      acceptanceCriteria: criteria,
+      priority: Number.isFinite(priority) ? priority : 0,
+      retryBudget: Number.isFinite(retryBudget) ? retryBudget : 2,
+    });
+
+    const depend = getStringFlag(ctx.args.flags, 'depend');
+    if (depend) {
+      const depTask = findTaskByIdOrPrefix(ctx.db, depend);
+      engine.addDependency(task.id, depTask.id);
+    }
+
+    if (ctx.json) outJson(task);
+    else process.stdout.write(`Created task ${task.id.slice(0, 8)} (${task.status}): ${task.title}\n`);
+    return 0;
+  }
+
+  if (sub === 'list') {
+    const projectArg = getStringFlag(ctx.args.flags, 'project');
+    const status = getStringFlag(ctx.args.flags, 'status') as TaskStatus | undefined;
+    let tasks: TaskRecord[];
+    if (projectArg) {
+      const proj = resolveProject(ctx.db, ctx.cwd, projectArg);
+      tasks = engine.listTasks(proj.id, status);
+    } else {
+      tasks = (status
+        ? ctx.db.prepare('SELECT * FROM tasks WHERE status = ? ORDER BY created_at DESC').all(status)
+        : ctx.db.prepare('SELECT * FROM tasks ORDER BY created_at DESC').all()) as unknown as TaskRecord[];
+    }
+    if (ctx.json) {
+      outJson(tasks);
+    } else if (tasks.length === 0) {
+      process.stdout.write('No tasks found.\n');
+    } else {
+      for (const t of tasks) {
+        process.stdout.write(`${t.id.slice(0, 8)}  [${t.status}]  (${t.type})  ${t.title}\n`);
+      }
+    }
+    return 0;
+  }
+
+  if (sub === 'show') {
+    const id = ctx.args.positionals[2];
+    if (!id) {
+      process.stderr.write('Usage: afh task show <taskId>\n');
+      return 2;
+    }
+    const task = findTaskByIdOrPrefix(ctx.db, id);
+    if (ctx.json) outJson(task);
+    else process.stdout.write(JSON.stringify(task, null, 2) + '\n');
+    return 0;
+  }
+
+  if (sub === 'cancel') {
+    const id = ctx.args.positionals[2];
+    if (!id) {
+      process.stderr.write('Usage: afh task cancel <taskId>\n');
+      return 2;
+    }
+    const task = findTaskByIdOrPrefix(ctx.db, id);
+    const updated = engine.cancelTask(task.id);
+    if (ctx.json) outJson(updated);
+    else process.stdout.write(`Cancelled task ${updated.id.slice(0, 8)}\n`);
+    return 0;
+  }
+
+  if (sub === 'depend') {
+    const id = ctx.args.positionals[2];
+    const depId = ctx.args.positionals[3];
+    if (!id || !depId) {
+      process.stderr.write('Usage: afh task depend <taskId> <dependsOnTaskId>\n');
+      return 2;
+    }
+    const task = findTaskByIdOrPrefix(ctx.db, id);
+    const dep = findTaskByIdOrPrefix(ctx.db, depId);
+    engine.addDependency(task.id, dep.id);
+    if (ctx.json) outJson({ taskId: task.id, dependsOn: dep.id });
+    else process.stdout.write(`Task ${task.id.slice(0, 8)} now depends on ${dep.id.slice(0, 8)}\n`);
+    return 0;
+  }
+
+  process.stderr.write(`Unknown task subcommand: ${sub}\n`);
+  return 2;
+}
+
+export async function handlePlan(ctx: CliContext): Promise<number> {
+  const id = ctx.args.positionals[1];
+  if (!id) {
+    process.stderr.write('Usage: afh plan <taskId>\n');
+    return 2;
+  }
+  const task = findTaskByIdOrPrefix(ctx.db, id);
+  const plan = new Orchestrator(ctx.db).planTask(task.id);
+  if (ctx.json) outJson(plan);
+  else process.stdout.write(`${plan.summary}\nContext: ${plan.contextFiles.join(', ')}\n`);
+  return 0;
+}
+
+function getWorkspaceModeFlag(ctx: CliContext): WorkspaceMode | undefined {
+  if (getBoolFlag(ctx.args.flags, 'worktree')) return 'worktree';
+  if (getBoolFlag(ctx.args.flags, 'in-place')) return 'in-place';
+  return undefined;
+}
+
+export async function handleRunOrQuick(ctx: CliContext, isQuick: boolean): Promise<number> {
+  const adapterName = getStringFlag(ctx.args.flags, 'adapter') ?? ctx.config.defaultAdapter;
+  const model = getStringFlag(ctx.args.flags, 'model') ?? ctx.config.defaultModel;
+  const workflowName = getStringFlag(ctx.args.flags, 'workflow');
+  const workspaceMode = getWorkspaceModeFlag(ctx);
+  const adapter = new AdapterRegistry().get(adapterName);
+
+  let taskId: string;
+  if (isQuick) {
+    const desc = ctx.args.positionals.slice(1).join(' ').trim();
+    if (!desc) {
+      process.stderr.write('Usage: afh quick "<task description>"\n');
+      return 2;
+    }
+    const proj = resolveProject(ctx.db, ctx.cwd, getStringFlag(ctx.args.flags, 'project'));
+    const title = getStringFlag(ctx.args.flags, 'title') ?? desc.slice(0, 72);
+    const type = (getStringFlag(ctx.args.flags, 'type') ?? workflowName ?? 'feature') as TaskType;
+    const task = new TaskEngine(ctx.db).createTask({
+      projectId: proj.id,
+      title,
+      description: desc,
+      type,
+      retryBudget: ctx.config.defaultRetryBudget,
+    });
+    taskId = task.id;
+  } else {
+    const rawId = ctx.args.positionals[1];
+    if (!rawId) {
+      process.stderr.write('Usage: afh run <taskId> [--adapter opencode|claude|agy|mock]\n');
+      return 2;
+    }
+    taskId = findTaskByIdOrPrefix(ctx.db, rawId).id;
+  }
+
+  const controller = new AbortController();
+  const onSigInt = () => controller.abort();
+  process.once('SIGINT', onSigInt);
+
+  try {
+    const res = await new Orchestrator(ctx.db).runTask({
+      taskId,
+      adapter,
+      model,
+      workflowName,
+      workspaceMode,
+      homeDir: ctx.config.homeDir,
+      signal: controller.signal,
+      onOutput: ctx.json ? undefined : (chunk) => process.stdout.write(chunk),
+    });
+
+    if (ctx.json) {
+      outJson(res);
+    } else {
+      process.stdout.write(
+        `\n--- AFH Run Result ---\n` +
+          `Status: ${res.status} (${res.attempts} attempt(s))\n` +
+          `Run ID: ${res.runId}\n` +
+          (res.workspaceId ? `Workspace: ${res.workspaceId} (review: "afh diff ${res.runId.slice(0, 8)}", merge: "afh land ${res.runId.slice(0, 8)}")\n` : '') +
+          (res.reportPath ? `Report: ${res.reportPath}\n` : '')
+      );
+    }
+    return res.status === 'completed' ? 0 : 1;
+  } finally {
+    process.off('SIGINT', onSigInt);
+  }
+}
+
+export async function handleResume(ctx: CliContext): Promise<number> {
+  const rawRunId = ctx.args.positionals[1];
+  if (!rawRunId) {
+    process.stderr.write('Usage: afh resume <runId> [--adapter opencode|claude|agy|mock]\n');
+    return 2;
+  }
+  const run = findRunByIdOrPrefix(ctx.db, rawRunId);
+  const adapterName = getStringFlag(ctx.args.flags, 'adapter') ?? run.adapter_name ?? ctx.config.defaultAdapter;
+  const adapter = new AdapterRegistry().get(adapterName);
+
+  const res = await new Orchestrator(ctx.db).resumeRun(run.id, adapter, {
+    homeDir: ctx.config.homeDir,
+    model: getStringFlag(ctx.args.flags, 'model'),
+  });
+  if (ctx.json) outJson(res);
+  else process.stdout.write(`Resumed run ${res.runId.slice(0, 8)}: ${res.status} — ${res.summary}\n`);
+  return res.status === 'completed' ? 0 : 1;
+}
+
+export async function handleStop(ctx: CliContext): Promise<number> {
+  const rawRunId = ctx.args.positionals[1];
+  if (!rawRunId) {
+    process.stderr.write('Usage: afh stop <runId>\n');
+    return 2;
+  }
+  const run = findRunByIdOrPrefix(ctx.db, rawRunId);
+  await new Orchestrator(ctx.db).stopRun(run.id);
+  if (ctx.json) outJson({ runId: run.id, status: 'cancelled' });
+  else process.stdout.write(`Stopped run ${run.id.slice(0, 8)}\n`);
+  return 0;
+}
+
+export async function handleVerify(ctx: CliContext): Promise<number> {
+  const proj = resolveProject(ctx.db, ctx.cwd, getStringFlag(ctx.args.flags, 'project'));
+  const checks =
+    ctx.config.verificationChecks.length > 0
+      ? ctx.config.verificationChecks
+      : (JSON.parse(proj.profile_json ?? '{}').suggestedChecks ?? []);
+
+  if (!Array.isArray(checks) || checks.length === 0) {
+    process.stderr.write('No verification checks configured in .afh/config.json or package.json.\n');
+    return 2;
+  }
+
+  const task = new TaskEngine(ctx.db).createTask({
+    projectId: proj.id,
+    title: 'Standalone verification',
+    description: 'afh verify',
+    type: 'test',
+  });
+  const run = createRepositories(ctx.db).runs.create(task.id, 'verifier');
+  const res = await new Verifier(ctx.db).runProfile(task.id, run.id, proj.root_path, {
+    name: 'cli-verify',
+    checks,
+  });
+
+  if (ctx.json) outJson(res);
+  else process.stdout.write(`${res.feedback}\n`);
+  return res.passed ? 0 : 1;
+}
+
+export async function handleWorkspaceOp(
+  ctx: CliContext,
+  op: 'diff' | 'land' | 'discard'
+): Promise<number> {
+  const rawRunId = ctx.args.positionals[1];
+  if (!rawRunId) {
+    process.stderr.write(`Usage: afh ${op} <runId>\n`);
+    return 2;
+  }
+  const run = findRunByIdOrPrefix(ctx.db, rawRunId);
+  const wsMgr = new WorkspaceManager(ctx.db);
+  const ws = wsMgr.getByRunId(run.id);
+  if (!ws) {
+    process.stderr.write(`No worktree workspace found for run ${run.id.slice(0, 8)}.\n`);
+    return 1;
+  }
+  const proj = createRepositories(ctx.db).projects.findById(ws.project_id);
+  if (!proj) {
+    process.stderr.write('Associated project not found.\n');
+    return 1;
+  }
+
+  if (op === 'diff') {
+    const diff = await wsMgr.getDiff(ws.id);
+    if (ctx.json) outJson({ workspaceId: ws.id, diff });
+    else process.stdout.write(diff || '(no changes in worktree)\n');
+    return 0;
+  }
+
+  if (op === 'land') {
+    const force = getBoolFlag(ctx.args.flags, 'force');
+    const res = await wsMgr.landWorktree(ws.id, proj.root_path, { force });
+    if (ctx.json) outJson(res);
+    else process.stdout.write(`${res.message}\n`);
+    return 0;
+  }
+
+  await wsMgr.cleanupWorktree(ws.id, proj.root_path);
+  if (ctx.json) outJson({ workspaceId: ws.id, status: 'cleaned' });
+  else process.stdout.write(`Discarded worktree ${ws.id.slice(0, 8)}\n`);
+  return 0;
+}
+
+export async function handleApprove(ctx: CliContext): Promise<number> {
+  const sub = ctx.args.positionals[1] ?? 'list';
+  const policy = new PolicyEngine(ctx.db);
+
+  if (sub === 'list') {
+    const pending = policy.listPendingApprovals();
+    if (ctx.json) outJson(pending);
+    else if (pending.length === 0) process.stdout.write('No pending approvals.\n');
+    else {
+      for (const a of pending) {
+        process.stdout.write(`${a.id.slice(0, 8)}  [run ${a.run_id.slice(0, 8)}]  ${a.action_summary}\n`);
+      }
+    }
+    return 0;
+  }
+
+  if (sub === 'accept' || sub === 'deny') {
+    const idPrefix = ctx.args.positionals[2];
+    if (!idPrefix) {
+      process.stderr.write(`Usage: afh approve ${sub} <approvalId>\n`);
+      return 2;
+    }
+    const pending = policy.listApprovals(200);
+    const target = resolveByPrefix(pending, idPrefix, 'Approval');
+    const updated = policy.decideApproval(target.id, sub === 'accept' ? 'approved' : 'denied', 'cli-user');
+    if (ctx.json) outJson(updated);
+    else process.stdout.write(`Approval ${updated.id.slice(0, 8)} marked ${updated.status}.\n`);
+    return 0;
+  }
+
+  process.stderr.write(`Unknown approve subcommand: ${sub}\n`);
+  return 2;
+}
+
+export async function handleMemory(ctx: CliContext): Promise<number> {
+  const sub = ctx.args.positionals[1] ?? 'list';
+  const store = new MemoryStore(ctx.db);
+
+  if (sub === 'add') {
+    const kind = (ctx.args.positionals[2] ?? 'convention') as MemoryEntry['kind'];
+    const content = ctx.args.positionals.slice(3).join(' ').trim();
+    if (!content) {
+      process.stderr.write('Usage: afh memory add <decision|convention|fact|lesson> "<content>"\n');
+      return 2;
+    }
+    const provenance = getStringFlag(ctx.args.flags, 'provenance') ?? 'cli-user';
+    const projArg = getStringFlag(ctx.args.flags, 'project');
+    const projectId = projArg ? resolveProject(ctx.db, ctx.cwd, projArg).id : undefined;
+    const entry = store.add(kind, content, provenance, projectId);
+    if (getBoolFlag(ctx.args.flags, 'force')) {
+      store.approve(entry.id);
+    }
+    if (ctx.json) outJson(entry);
+    else process.stdout.write(`Added memory ${entry.id.slice(0, 8)} [${entry.kind}]\n`);
+    return 0;
+  }
+
+  if (sub === 'approve') {
+    const prefix = ctx.args.positionals[2];
+    if (!prefix) {
+      process.stderr.write('Usage: afh memory approve <id>\n');
+      return 2;
+    }
+    const target = resolveByPrefix(store.exportAll(), prefix, 'Memory');
+    store.approve(target.id);
+    if (ctx.json) outJson({ id: target.id, approved: true });
+    else process.stdout.write(`Approved memory ${target.id.slice(0, 8)}\n`);
+    return 0;
+  }
+
+  if (sub === 'search' || sub === 'list') {
+    const query = sub === 'search' ? (ctx.args.positionals[2] ?? '') : '';
+    const rows = sub === 'list' ? store.exportAll() : store.search(query);
+    if (ctx.json) outJson(rows);
+    else if (rows.length === 0) process.stdout.write('No memory entries found.\n');
+    else {
+      for (const m of rows) {
+        process.stdout.write(`${m.id.slice(0, 8)}  [${m.approved ? 'approved' : 'pending'}]  (${m.kind})  ${m.content}\n`);
+      }
+    }
+    return 0;
+  }
+
+  if (sub === 'delete') {
+    const prefix = ctx.args.positionals[2];
+    if (!prefix) {
+      process.stderr.write('Usage: afh memory delete <id>\n');
+      return 2;
+    }
+    const target = resolveByPrefix(store.exportAll(), prefix, 'Memory');
+    store.delete(target.id);
+    if (ctx.json) outJson({ deleted: target.id });
+    else process.stdout.write(`Deleted memory ${target.id.slice(0, 8)}\n`);
+    return 0;
+  }
+
+  process.stderr.write(`Unknown memory subcommand: ${sub}\n`);
+  return 2;
+}
+
+export async function handleWorkflow(ctx: CliContext): Promise<number> {
+  const sub = ctx.args.positionals[1] ?? 'list';
+  const reg = new WorkflowRegistry();
+  registerDefaultWorkflows(reg);
+  loadSkillsFromDisk(reg, ctx.config.homeDir, ctx.cwd);
+
+  if (sub === 'list') {
+    const workflows = reg.listWorkflows();
+    const skills = reg.listSkills();
+    if (ctx.json) outJson({ workflows, skills });
+    else {
+      process.stdout.write('Workflows:\n');
+      for (const w of workflows) process.stdout.write(`  ${w.name} (v${w.version}) — ${w.description}\n`);
+      process.stdout.write(`Skills (${skills.length}): ${skills.map((s) => s.name).join(', ') || 'none'}\n`);
+    }
+    return 0;
+  }
+
+  if (sub === 'show') {
+    const name = ctx.args.positionals[2];
+    if (!name) {
+      process.stderr.write('Usage: afh workflow show <name>\n');
+      return 2;
+    }
+    const wf = reg.getWorkflow(name);
+    if (!wf) {
+      process.stderr.write(`Workflow "${name}" not found.\n`);
+      return 1;
+    }
+    if (ctx.json) outJson(wf);
+    else process.stdout.write(JSON.stringify(wf, null, 2) + '\n');
+    return 0;
+  }
+
+  return 2;
+}
+
+export async function handleLogs(ctx: CliContext): Promise<number> {
+  const idPrefix = ctx.args.positionals[1];
+  let rows;
+  if (idPrefix) {
+    const task = findTaskByIdOrPrefix(ctx.db, idPrefix);
+    rows = createRepositories(ctx.db).events.listByTask(task.id);
+  } else {
+    rows = ctx.db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 30').all();
+  }
+  if (ctx.json) outJson(rows);
+  else process.stdout.write(JSON.stringify(rows, null, 2) + '\n');
+  return 0;
+}
+
+export async function handleReport(ctx: CliContext): Promise<number> {
+  const rawRunId = ctx.args.positionals[1];
+  if (!rawRunId) {
+    process.stderr.write('Usage: afh report <runId>\n');
+    return 2;
+  }
+  const run = findRunByIdOrPrefix(ctx.db, rawRunId);
+  const artifact = ctx.db
+    .prepare(`SELECT * FROM artifacts WHERE run_id = ? AND kind = 'run_report' ORDER BY created_at DESC LIMIT 1`)
+    .get(run.id) as unknown as ArtifactRecord | undefined;
+
+  if (!artifact || !fs.existsSync(artifact.path)) {
+    process.stderr.write(`No run report found for run ${run.id.slice(0, 8)}.\n`);
+    return 1;
+  }
+
+  const content = fs.readFileSync(artifact.path, 'utf8');
+  if (ctx.json) outJson({ path: artifact.path, content });
+  else process.stdout.write(content);
+  return 0;
+}
+
+export async function handleStatus(ctx: CliContext): Promise<number> {
+  const metrics = new MetricsCollector(ctx.db).collect();
+  outJson(metrics);
+  return 0;
+}
+
+export async function handleUi(ctx: CliContext): Promise<number> {
+  const port = Number(getStringFlag(ctx.args.flags, 'port') ?? ctx.config.uiPort);
+  const server = createUiServer(ctx.db);
+  await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve));
+  process.stdout.write(`AFH Dashboard running at http://127.0.0.1:${port} (Press Ctrl+C to stop)\n`);
+
+  await new Promise<void>((resolve) => {
+    const shutdown = () => {
+      server.close(() => resolve());
+    };
+    process.once('SIGINT', shutdown);
+    process.once('SIGTERM', shutdown);
+  });
+  return 0;
+}
