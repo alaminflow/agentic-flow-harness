@@ -1,36 +1,150 @@
 import http from 'node:http';
 import type { DatabaseSync } from 'node:sqlite';
+import { MemoryStore } from '../core/memory-store.js';
 import { MetricsCollector } from '../core/metrics.js';
 import { ProjectRegistry } from '../core/project-registry.js';
+import { TaskEngine } from '../core/task-engine.js';
+import { WorkspaceManager } from '../core/workspace-manager.js';
+import { createRepositories } from '../db/repositories.js';
+import type { TaskType } from '../db/types.js';
+import { PolicyEngine } from '../policy/policy-engine.js';
+import { renderDashboardHtml } from './dashboard.js';
+
+function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.on('data', (chunk: Buffer) => {
+      raw += chunk.toString('utf8');
+      if (raw.length > 256_000) {
+        reject(new Error('Request body too large.'));
+      }
+    });
+    req.on('end', () => {
+      if (!raw.trim()) {
+        resolve({});
+        return;
+      }
+      try {
+        resolve(JSON.parse(raw) as Record<string, unknown>);
+      } catch {
+        reject(new Error('Invalid JSON request body.'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res: http.ServerResponse, statusCode: number, data: unknown): void {
+  res.writeHead(statusCode, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(data));
+}
 
 export function createUiServer(db: DatabaseSync): http.Server {
   const metrics = new MetricsCollector(db);
   const registry = new ProjectRegistry(db);
+  const taskEngine = new TaskEngine(db);
+  const policy = new PolicyEngine(db);
+  const memory = new MemoryStore(db);
+  const wsMgr = new WorkspaceManager(db);
+  const repos = createRepositories(db);
 
-  return http.createServer((req, res) => {
-    const url = req.url ?? '/';
+  return http.createServer(async (req, res) => {
+    const method = req.method ?? 'GET';
+    const parsedUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const pathname = parsedUrl.pathname;
 
-    if (url === '/api/status') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(metrics.collect()));
-      return;
+    try {
+      if (method === 'GET' && pathname === '/') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(renderDashboardHtml());
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/status') {
+        sendJson(res, 200, metrics.collect());
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/projects') {
+        sendJson(res, 200, registry.listProjects());
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/tasks') {
+        const projectId = parsedUrl.searchParams.get('projectId');
+        const rows = projectId
+          ? taskEngine.listTasks(projectId)
+          : db.prepare('SELECT * FROM tasks ORDER BY created_at DESC LIMIT 100').all();
+        sendJson(res, 200, rows);
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/tasks') {
+        const body = await readJsonBody(req);
+        if (typeof body.projectId !== 'string' || typeof body.title !== 'string' || !body.title.trim()) {
+          sendJson(res, 400, { error: 'projectId and title are required.' });
+          return;
+        }
+        const task = taskEngine.createTask({
+          projectId: body.projectId,
+          title: body.title.trim(),
+          description: typeof body.description === 'string' ? body.description : body.title.trim(),
+          type: (typeof body.type === 'string' ? body.type : 'feature') as TaskType,
+        });
+        sendJson(res, 201, task);
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/runs') {
+        const rows = db.prepare('SELECT * FROM runs ORDER BY created_at DESC LIMIT 100').all();
+        sendJson(res, 200, rows);
+        return;
+      }
+
+      const runMatch = pathname.match(/^\/api\/runs\/([^/]+)$/);
+      if (method === 'GET' && runMatch) {
+        const runId = runMatch[1]!;
+        const run = repos.runs.findById(runId);
+        if (!run) {
+          sendJson(res, 404, { error: 'Run not found' });
+          return;
+        }
+        const sessions = repos.sessions.listByRun(runId);
+        const events = db.prepare('SELECT * FROM events WHERE run_id = ? ORDER BY id ASC').all(runId);
+        const verifications = db.prepare('SELECT * FROM verifications WHERE run_id = ?').all(runId);
+        const toolCalls = db.prepare('SELECT * FROM tool_calls WHERE run_id = ?').all(runId);
+        const workspace = wsMgr.getByRunId(runId);
+        const diff = workspace && workspace.status === 'active' ? await wsMgr.getDiff(workspace.id) : null;
+        sendJson(res, 200, { run, sessions, events, verifications, toolCalls, workspace, diff });
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/approvals') {
+        sendJson(res, 200, policy.listApprovals(100));
+        return;
+      }
+
+      const approveMatch = pathname.match(/^\/api\/approvals\/([^/]+)\/decide$/);
+      if (method === 'POST' && approveMatch) {
+        const approvalId = approveMatch[1]!;
+        const body = await readJsonBody(req);
+        if (body.decision !== 'approved' && body.decision !== 'denied') {
+          sendJson(res, 400, { error: 'decision must be "approved" or "denied".' });
+          return;
+        }
+        const updated = policy.decideApproval(approvalId, body.decision, 'ui-user');
+        sendJson(res, 200, updated);
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/memory') {
+        sendJson(res, 200, memory.exportAll());
+        return;
+      }
+
+      sendJson(res, 404, { error: 'Not found' });
+    } catch (err) {
+      sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
     }
-
-    if (url === '/api/projects') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(registry.listProjects()));
-      return;
-    }
-
-    if (url === '/') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(
-        `<!doctype html><html><head><title>AFH Dashboard</title></head><body><h1>AlaminFlow Engineering Harness</h1><p>Endpoints: <a href="/api/status">/api/status</a> | <a href="/api/projects">/api/projects</a></p></body></html>`
-      );
-      return;
-    }
-
-    res.writeHead(404, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: 'Not found' }));
   });
 }
