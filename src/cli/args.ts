@@ -9,6 +9,7 @@ const BOOLEAN_FLAGS = new Set([
   'in-place',
   'force',
   'dry-run',
+  'local',
   'help',
   'h',
   'version',

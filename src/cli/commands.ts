@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { AdapterRegistry } from '../adapters/registry.js';
@@ -12,6 +13,7 @@ import { TaskEngine } from '../core/task-engine.js';
 import { WorkspaceManager } from '../core/workspace-manager.js';
 import { createRepositories } from '../db/repositories.js';
 import type { ArtifactRecord, ProjectRecord, TaskRecord, TaskStatus, TaskType } from '../db/types.js';
+import { MCP_TEMPLATES, McpRegistry } from '../mcp/registry.js';
 import { PolicyEngine } from '../policy/policy-engine.js';
 import { createUiServer } from '../ui/server.js';
 import { Verifier } from '../verification/verifier.js';
@@ -671,4 +673,75 @@ export async function handleUi(ctx: CliContext): Promise<number> {
     process.once('SIGTERM', shutdown);
   });
   return 0;
+}
+
+export async function handleMcp(ctx: CliContext): Promise<number> {
+  const sub = ctx.args.positionals[1] ?? 'list';
+  const scope = getBoolFlag(ctx.args.flags, 'local') ? 'project' : 'global';
+  const reg = new McpRegistry(ctx.config.homeDir, ctx.cwd);
+
+  if (sub === 'list') {
+    const servers = reg.listServers();
+    if (ctx.json) {
+      outJson({ servers, templates: Object.keys(MCP_TEMPLATES) });
+    } else {
+      const entries = Object.entries(servers);
+      process.stdout.write(`Configured MCP Servers (${entries.length}):\n`);
+      for (const [name, cfg] of entries) {
+        process.stdout.write(
+          `  ${name}  [${cfg.disabled ? 'disabled' : 'enabled'}]  ${cfg.command} ${(cfg.args ?? []).join(' ')}\n`
+        );
+      }
+      process.stdout.write(`Available Templates: ${Object.keys(MCP_TEMPLATES).join(', ')}\n`);
+    }
+    return 0;
+  }
+
+  if (sub === 'add') {
+    const name = ctx.args.positionals[2];
+    if (!name) {
+      process.stderr.write('Usage: afh mcp add <templateOrName> [--command <cmd> --args "..."] [--local]\n');
+      return 2;
+    }
+    const customCmd = getStringFlag(ctx.args.flags, 'command');
+    let savedPath: string;
+    if (customCmd) {
+      const rawArgs = getStringFlag(ctx.args.flags, 'args');
+      savedPath = reg.addServer(
+        name,
+        { command: customCmd, args: rawArgs ? rawArgs.split(/\s+/).filter(Boolean) : [] },
+        scope
+      );
+    } else {
+      savedPath = reg.addFromTemplate(name, scope);
+    }
+    if (ctx.json) outJson({ name, savedPath });
+    else process.stdout.write(`Added MCP server "${name}" to ${savedPath}\n`);
+    return 0;
+  }
+
+  if (sub === 'remove') {
+    const name = ctx.args.positionals[2];
+    if (!name) {
+      process.stderr.write('Usage: afh mcp remove <name> [--local]\n');
+      return 2;
+    }
+    const removed = reg.removeServer(name, scope);
+    if (ctx.json) outJson({ name, removed });
+    else process.stdout.write(removed ? `Removed MCP server "${name}".\n` : `MCP server "${name}" not found in ${scope} config.\n`);
+    return removed ? 0 : 1;
+  }
+
+  if (sub === 'sync') {
+    const target =
+      getStringFlag(ctx.args.flags, 'target') ??
+      path.join(os.homedir(), '.gemini', 'config', 'mcp_config.json');
+    const res = reg.syncToRuntimeConfig(target);
+    if (ctx.json) outJson(res);
+    else process.stdout.write(`Synced ${res.synced.length} MCP server(s) (${res.synced.join(', ')}) to ${res.targetPath}\n`);
+    return 0;
+  }
+
+  process.stderr.write(`Unknown mcp subcommand: ${sub}\n`);
+  return 2;
 }

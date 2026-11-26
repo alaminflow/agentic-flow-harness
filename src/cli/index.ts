@@ -12,6 +12,7 @@ import {
   handleInit,
   handleIntake,
   handleLogs,
+  handleMcp,
   handleMemory,
   handlePlan,
   handleProject,
@@ -59,6 +60,7 @@ Worktrees & Safety:
 Knowledge, Logs & UI:
   memory add|approve|search|list|delete  Manage project knowledge & conventions
   workflow list|show                     List workflows and loaded skills
+  mcp list|add|remove|sync               Manage MCP servers & sync to runtime config
   logs [taskId]                          Show recent event logs
   report <runId>                         Print Markdown run report
   status                                 Show system metrics
@@ -172,6 +174,8 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<nu
         return await handleMemory(ctx);
       case 'workflow':
         return await handleWorkflow(ctx);
+      case 'mcp':
+        return await handleMcp(ctx);
       case 'logs':
         return await handleLogs(ctx);
       case 'report':

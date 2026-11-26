@@ -66,14 +66,19 @@ export function registerDefaultWorkflows(registry: WorkflowRegistry): void {
       version: '1.0.0',
       taskType: 'feature',
       description: 'Implement a bounded feature',
-      requiredSkills: ['agency-backend-architect', 'agency-frontend-developer', 'agency-database-optimizer'],
+      requiredSkills: [
+        'modern-web-guidance',
+        'agency-backend-architect',
+        'agency-frontend-developer',
+        'unslop',
+      ],
     },
     {
       name: 'bug-fix',
       version: '1.0.0',
       taskType: 'bug-fix',
       description: 'Diagnose and fix a bug',
-      requiredSkills: ['agency-code-reviewer', 'auto-test-writer'],
+      requiredSkills: ['systematic-debugging', 'agency-code-reviewer', 'auto-test-writer'],
     },
     {
       name: 'refactor',

@@ -10,6 +10,7 @@ export interface PromptBuildInput {
   memories?: MemoryEntry[];
   workflow?: WorkflowDefinition;
   skills?: SkillDefinition[];
+  mcpServers?: Array<{ name: string; description?: string }>;
   previousFeedback?: string;
 }
 
@@ -49,6 +50,13 @@ export function buildExecutionPrompt(input: PromptBuildInput): string {
       .map((s) => `### Skill: ${s.name}\n${s.instructions}`)
       .join('\n\n');
     sections.push(`## Skills & Instructions\n${skillText}`);
+  }
+
+  if (input.mcpServers && input.mcpServers.length > 0) {
+    const mcpText = input.mcpServers
+      .map((m) => `- **${m.name}**${m.description ? `: ${m.description}` : ''}`)
+      .join('\n');
+    sections.push(`## Available MCP Servers\n${mcpText}`);
   }
 
   const approvedMemories = (input.memories ?? []).filter((m) => m.approved === 1);

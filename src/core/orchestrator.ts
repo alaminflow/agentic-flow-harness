@@ -16,6 +16,7 @@ import { WorkspaceManager } from './workspace-manager.js';
 import { Verifier, type CheckEvidence, type VerificationCheck, type VerificationProfile } from '../verification/verifier.js';
 import { loadSkillsFromDisk } from '../workflows/loader.js';
 import { registerDefaultWorkflows, WorkflowRegistry } from '../workflows/registry.js';
+import { McpRegistry } from '../mcp/registry.js';
 
 export interface OrchestrateOptions {
   taskId: string;
@@ -257,6 +258,9 @@ export class Orchestrator {
 
       const memories = this.memoryStore.search('', project.id);
       const selectedSkills = this.selectSkillsForWorkflow(wfReg, workflow?.requiredSkills ?? []);
+      const mcpServers = new McpRegistry(homeDir, project.root_path)
+        .listEnabledServers()
+        .map((m) => ({ name: m.name, description: m.config.description }));
       const prompt = buildExecutionPrompt({
         project,
         task,
@@ -264,6 +268,7 @@ export class Orchestrator {
         memories,
         workflow,
         skills: selectedSkills,
+        mcpServers,
         previousFeedback: lastFeedback || undefined,
       });
 

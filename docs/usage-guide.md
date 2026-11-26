@@ -49,6 +49,7 @@ AFH merges configuration in order (highest priority last):
 ### Knowledge, Workflows, Logs & Dashboard
 - `afh memory add <decision|convention|fact|lesson> "<content>"` / `approve <id>` / `search <q>` / `list` / `delete <id>`
 - `afh workflow list | show <name>` — Inspect built-in workflows and custom `.md`/`.json` skills from `~/.afh/skills/` and `<repo>/.afh/skills/`.
+- `afh mcp list | add <templateOrName> [--local] | remove <name> | sync` — Configure MCP servers (`context7`, `playwright`, `postgres`, `sqlite`, `github`) and sync to `~/.gemini/config/mcp_config.json`.
 - `afh logs [taskId]` — View SQLite audit events.
 - `afh report <runId>` — Print the generated Markdown run report.
 - `afh status` — Print system metrics.

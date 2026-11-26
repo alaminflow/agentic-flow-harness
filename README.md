@@ -50,7 +50,7 @@ Running an AI coding agent directly in your repository leaves you with no task h
 | **Policy & Approvals** | Built | Workspace path-traversal guard, hard-denied commands, `autoAllowCommands`, approval queue |
 | **Context, Memory & Workflows** | Built | Byte-bounded git-aware context, approved `MemoryStore`, 7 built-in workflows, `.afh/skills/` loader |
 | **CLI & Local Web Dashboard** | Built | Global `afh` CLI (`--json` supported) + `afh ui` dashboard on `127.0.0.1:4310` |
-| **MCP Integrations** | Planned | Not yet implemented (see [AFH_Master_System_Specification.md](./AFH_Master_System_Specification.md)) |
+| **MCP Integrations** | Built | `McpRegistry` (`~/.afh/mcp.json` + `.afh/mcp.json`), templates (`context7`, `playwright`, `postgres`, `sqlite`, `github`), `afh mcp sync` |
 
 ---
 
@@ -179,6 +179,7 @@ afh ui                   # Open local web dashboard at http://127.0.0.1:4310
 | `afh approve list \| accept <id> \| deny <id>` | Manage pending policy approvals |
 | `afh memory add <kind> "<content>" \| approve <id> \| search <q> \| list \| delete <id>` | Manage persistent project knowledge (`decision`, `convention`, `fact`, `lesson`) |
 | `afh workflow list \| show <name>` | Inspect built-in workflows and loaded skills |
+| `afh mcp list \| add <name> \| remove <name> \| sync` | Manage MCP servers (`context7`, `playwright`, `postgres`, `sqlite`, `github`) and sync to runtime config |
 | `afh logs [taskId]` | Inspect SQLite audit event log |
 | `afh report <runId>` | Print Markdown run report |
 | `afh status` | Print system metrics JSON |
