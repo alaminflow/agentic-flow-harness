@@ -10,6 +10,7 @@ import { getBoolFlag, parseArgs } from './args.js';
 import {
   handleApprove,
   handleInit,
+  handleIntake,
   handleLogs,
   handleMemory,
   handlePlan,
@@ -40,6 +41,7 @@ Setup & Projects:
   project add|list|show|analyze        Manage registered repositories
 
 Tasks & Execution:
+  intake <spec-file> [--dry-run]       Decompose an approved spec/plan into tasks & dependencies
   task create|list|show|cancel|depend  Manage bounded tasks & dependencies
   plan <taskId>                        Analyze context & plan verification checks
   run <taskId> [options]               Run task (--adapter opencode|claude|agy|mock, --worktree|--in-place)
@@ -140,6 +142,8 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<nu
     switch (command) {
       case 'init':
         return await handleInit(ctx);
+      case 'intake':
+        return await handleIntake(ctx);
       case 'project':
         return await handleProject(ctx);
       case 'task':

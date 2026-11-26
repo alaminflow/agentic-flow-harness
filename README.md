@@ -115,8 +115,12 @@ afh init
 ```
 `afh init` registers the repository, detects your package manager (`pnpm`, `yarn`, `bun`, `npm`, `pip`, `cargo`, `go`) and frameworks (`nextjs`, `react`, `vue`, `svelte`, `express`, `fastify`, `nestjs`, `hono`, `prisma`, `drizzle`, `tailwindcss`, `fastapi`, `django`), scaffolds `.afh/config.json`, and adds `.afh/` to `.gitignore`.
 
-### 2. Delegate Work
+### 2. Delegate Work (or Auto-Generate Tasks from a Spec)
 ```bash
+# Decompose an approved spec/PRD into a dependency-ordered task list in SQLite
+afh intake docs/SPEC.md --dry-run    # Preview first
+afh intake docs/SPEC.md              # Create all tasks & dependencies
+
 # Quick one-shot task (defaults to `agy` + isolated `--worktree`)
 afh quick "Add Zod validation to POST /api/orders and write unit tests"
 
@@ -158,6 +162,7 @@ afh ui                   # Open local web dashboard at http://127.0.0.1:4310
 | Command | Description |
 |---|---|
 | `afh init [--name <name>] [--path <dir>]` | Initialize repo, detect stack, scaffold `.afh/config.json` |
+| `afh intake <spec-file> [--dry-run] [--adapter ...]` | Decompose an approved spec/PRD into bounded tasks & dependencies |
 | `afh project add <path> \| list \| show [id] \| analyze [path]` | Manage registered repositories |
 | `afh task create --title "..." [--type ...] [--criteria ...] [--priority N] [--depend <id>]` | Create a bounded task |
 | `afh task list [--project <name>] [--status <s>]` | List tasks |

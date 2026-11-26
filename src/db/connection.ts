@@ -15,6 +15,9 @@ export function openDatabase(dbPath: string): DatabaseSync {
 }
 
 export function withTransaction<T>(db: DatabaseSync, fn: () => T): T {
+  if (db.isTransaction) {
+    return fn();
+  }
   db.exec('BEGIN IMMEDIATE;');
   try {
     const result = fn();

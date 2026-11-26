@@ -29,6 +29,7 @@ AFH merges configuration in order (highest priority last):
 - `afh doctor [--json]` — Verify config, SQLite migrations, and probe installed `opencode`, `claude`, `agy`, and `mock` runtimes.
 
 ### Tasks, Planning & Execution
+- `afh intake <spec-file> [--dry-run] [--adapter agy|opencode|claude|mock]` — Decompose an approved Markdown spec into bounded tasks and dependencies in SQLite.
 - `afh task create --title "..." [--description "..."] [--type feature|bug-fix|refactor|test|...] [--criteria "..."] [--priority N] [--depend <id>]`
 - `afh task list [--project <name>] [--status <status>]`
 - `afh task show <id>` / `afh task cancel <id>` / `afh task depend <id> <depId>`

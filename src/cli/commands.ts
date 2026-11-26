@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { AdapterRegistry } from '../adapters/registry.js';
 import type { AfhConfig, WorkspaceMode } from '../core/config.js';
+import { SpecIntakeEngine } from '../core/intake.js';
 import { MemoryStore, type MemoryEntry } from '../core/memory-store.js';
 import { MetricsCollector } from '../core/metrics.js';
 import { Orchestrator } from '../core/orchestrator.js';
@@ -259,6 +260,44 @@ export async function handlePlan(ctx: CliContext): Promise<number> {
   const plan = new Orchestrator(ctx.db).planTask(task.id);
   if (ctx.json) outJson(plan);
   else process.stdout.write(`${plan.summary}\nContext: ${plan.contextFiles.join(', ')}\n`);
+  return 0;
+}
+
+export async function handleIntake(ctx: CliContext): Promise<number> {
+  const specArg = ctx.args.positionals[1];
+  if (!specArg) {
+    process.stderr.write('Usage: afh intake <spec-file> [--dry-run] [--adapter agy|opencode|claude|mock]\n');
+    return 2;
+  }
+  const specPath = path.resolve(ctx.cwd, specArg);
+  const proj = resolveProject(ctx.db, ctx.cwd, getStringFlag(ctx.args.flags, 'project'));
+  const adapterName = getStringFlag(ctx.args.flags, 'adapter') ?? ctx.config.defaultAdapter;
+  const model = getStringFlag(ctx.args.flags, 'model') ?? ctx.config.defaultModel;
+  const dryRun = getBoolFlag(ctx.args.flags, 'dry-run');
+  const adapter = new AdapterRegistry().get(adapterName);
+
+  const res = await new SpecIntakeEngine(ctx.db).intakeFromSpec({
+    projectId: proj.id,
+    specPath,
+    adapter,
+    model,
+    dryRun,
+  });
+
+  if (ctx.json) {
+    outJson(res);
+  } else if (dryRun) {
+    process.stdout.write(`Dry-run preview (${res.items.length} task(s) from ${specArg}):\n`);
+    for (const item of res.items) {
+      const deps = item.dependsOn?.length ? ` (depends: ${item.dependsOn.join(', ')})` : '';
+      process.stdout.write(`  [${item.key}] (${item.type}) ${item.title}${deps}\n`);
+    }
+  } else {
+    process.stdout.write(`Created ${res.createdTasks.length} task(s) from ${specArg}:\n`);
+    for (const t of res.createdTasks) {
+      process.stdout.write(`  ${t.id.slice(0, 8)}  (${t.type})  ${t.title}\n`);
+    }
+  }
   return 0;
 }
 

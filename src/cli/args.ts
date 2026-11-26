@@ -8,6 +8,7 @@ const BOOLEAN_FLAGS = new Set([
   'worktree',
   'in-place',
   'force',
+  'dry-run',
   'help',
   'h',
   'version',
