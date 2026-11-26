@@ -23,11 +23,12 @@
 - [x] Verify Phase 1 gate (build, tests, CLI starts, DB initializes, config & logs work)
 
 ## Phase 2 — Data models and persistence
-- [-] Typed schemas & repositories (projects, tasks, runs, sessions, events, tool_calls, approvals, checkpoints, workspaces, artifacts, verification)
-- [ ] Transactions, migrations, and integrity tests
+- [x] Typed schemas & repositories (`src/db/types.ts`, `src/db/repositories.ts`)
+- [x] SQLite migration `002_core_tables` (`projects`, `tasks`, `runs`, `sessions`, `events`, `tool_calls`, `approvals`, `checkpoints`, `workspaces`, `artifacts`, `verifications`)
+- [x] Transactions (`withTransaction`), migrations, and integrity tests (`test/phase2.test.ts`)
 
 ## Phase 3 — Task management and lifecycle
-- [ ] Task intake, CRUD, types, priorities, status transitions, dependencies, parent/subtasks, criteria, history
+- [-] Task intake, CRUD, types, priorities, status transitions, dependencies, parent/subtasks, criteria, history
 
 ## Phase 4 — Project registry and context engine
 - [ ] Register projects, path validation, repo analysis, targeted context retrieval, budget & provenance
