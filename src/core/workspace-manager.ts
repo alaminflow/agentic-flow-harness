@@ -125,7 +125,7 @@ export class WorkspaceManager {
   async landWorktree(
     workspaceId: string,
     repoPath: string,
-    options: { cleanup?: boolean } = {}
+    options: { cleanup?: boolean; force?: boolean } = {}
   ): Promise<LandResult> {
     const ws = this.getById(workspaceId);
     if (!ws) throw new WorkspaceError(`Workspace "${workspaceId}" not found.`);
@@ -133,9 +133,9 @@ export class WorkspaceManager {
       throw new WorkspaceError(`Workspace "${workspaceId}" is not active.`);
     }
 
-    if (await this.hasUncommittedChanges(repoPath)) {
+    if (!options.force && (await this.hasUncommittedChanges(repoPath))) {
       throw new WorkspaceError(
-        `Target repository "${repoPath}" has uncommitted changes. Commit or stash them before landing.`
+        `Target repository "${repoPath}" has uncommitted changes. Commit or stash them before landing (or pass --force).`
       );
     }
 
