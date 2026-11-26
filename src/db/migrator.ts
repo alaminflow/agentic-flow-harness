@@ -161,6 +161,21 @@ export const INITIAL_MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    id: 4,
+    name: '004_memory_entries',
+    upSql: `
+      CREATE TABLE IF NOT EXISTS memory_entries (
+        id TEXT PRIMARY KEY,
+        project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        content TEXT NOT NULL,
+        provenance TEXT NOT NULL,
+        approved INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+    `,
+  },
 ];
 
 export function runMigrations(

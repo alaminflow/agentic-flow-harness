@@ -63,8 +63,8 @@
 - [x] Phase 10 — Workflow and skills (`src/workflows/types.ts`, `src/workflows/registry.ts`, `test/phase10.test.ts`)
 - [x] Phase 11 — Git/workspaces and recovery (`src/core/workspace-manager.ts`, `test/phase11.test.ts`)
 - [x] Phase 12 — Research and external integrations (`src/research/source-manager.ts`, `test/phase12.test.ts`)
-- [-] Phase 13 — Memory and knowledge
-- [ ] Phase 14 — Observability and evaluation
+- [x] Phase 13 — Memory and knowledge (`004_memory_entries`, `src/core/memory-store.ts`, `test/phase13.test.ts`)
+- [-] Phase 14 — Observability and evaluation
 - [ ] Phase 15 — CLI and usability
 - [ ] Phase 16 — Optional UI
 - [ ] Phase 17 — Hardening
