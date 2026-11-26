@@ -23,9 +23,14 @@ const DANGEROUS_COMMANDS = new Set([
 
 export class PolicyEngine {
   private readonly repos;
+  private readonly autoAllowCommands: Set<string>;
 
-  constructor(private readonly db?: DatabaseSync) {
+  constructor(
+    private readonly db?: DatabaseSync,
+    options?: { autoAllowCommands?: string[] }
+  ) {
     this.repos = db ? createRepositories(db) : undefined;
+    this.autoAllowCommands = new Set(options?.autoAllowCommands ?? []);
   }
 
   evaluate(
@@ -40,6 +45,12 @@ export class PolicyEngine {
         return {
           decision: 'deny',
           reason: `Command "${baseCmd}" is blocked by safety policy.`,
+        };
+      }
+      if (this.autoAllowCommands.has(baseCmd)) {
+        return {
+          decision: 'allow',
+          reason: `Command "${baseCmd}" is in configured autoAllowCommands.`,
         };
       }
     }
@@ -76,9 +87,7 @@ export class PolicyEngine {
       { runId }
     );
 
-    return this.db
-      .prepare('SELECT * FROM approvals WHERE id = ?')
-      .get(id) as unknown as ApprovalRecord;
+    return this.getApproval(id)!;
   }
 
   decideApproval(
@@ -97,10 +106,7 @@ export class PolicyEngine {
       )
       .run(decision, decidedBy, approvalId);
 
-    const record = this.db
-      .prepare('SELECT * FROM approvals WHERE id = ?')
-      .get(approvalId) as unknown as ApprovalRecord | undefined;
-
+    const record = this.getApproval(approvalId);
     if (!record) {
       throw new Error(`Approval "${approvalId}" not found.`);
     }
@@ -114,11 +120,34 @@ export class PolicyEngine {
     return record;
   }
 
+  getApproval(approvalId: string): ApprovalRecord | undefined {
+    if (!this.db) return undefined;
+    return this.db
+      .prepare('SELECT * FROM approvals WHERE id = ?')
+      .get(approvalId) as unknown as ApprovalRecord | undefined;
+  }
+
+  listPendingApprovals(runId?: string): ApprovalRecord[] {
+    if (!this.db) return [];
+    if (runId) {
+      return this.db
+        .prepare(`SELECT * FROM approvals WHERE status = 'pending' AND run_id = ? ORDER BY created_at ASC`)
+        .all(runId) as unknown as ApprovalRecord[];
+    }
+    return this.db
+      .prepare(`SELECT * FROM approvals WHERE status = 'pending' ORDER BY created_at ASC`)
+      .all() as unknown as ApprovalRecord[];
+  }
+
+  listApprovals(limit: number = 50): ApprovalRecord[] {
+    if (!this.db) return [];
+    return this.db
+      .prepare('SELECT * FROM approvals ORDER BY created_at DESC LIMIT ?')
+      .all(limit) as unknown as ApprovalRecord[];
+  }
+
   isApproved(approvalId: string): boolean {
-    if (!this.db) return false;
-    const row = this.db
-      .prepare('SELECT status FROM approvals WHERE id = ?')
-      .get(approvalId) as { status: string } | undefined;
+    const row = this.getApproval(approvalId);
     return row?.status === 'approved';
   }
 }
