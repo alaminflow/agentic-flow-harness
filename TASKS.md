@@ -66,5 +66,5 @@
 - [x] Phase 13 — Memory and knowledge (`004_memory_entries`, `src/core/memory-store.ts`, `test/phase13.test.ts`)
 - [x] Phase 14 — Observability and evaluation (`src/core/metrics.ts`, `test/phase14.test.ts`)
 - [x] Phase 15 — CLI and usability (`src/cli/index.ts`, `test/phase15.test.ts`)
-- [-] Phase 16 — Optional UI
-- [ ] Phase 17 — Hardening
+- [x] Phase 16 — Optional UI (`src/ui/server.ts`, `test/phase16.test.ts`)
+- [-] Phase 17 — Hardening
