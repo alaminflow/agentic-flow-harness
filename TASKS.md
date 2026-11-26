@@ -60,8 +60,8 @@
 - [ ] Run lifecycle, context, workflow coordination, agent/tool execution, retry, checkpoint, resume, recovery
 
 ## Phases 10–17 (Post-Release A)
-- [ ] Phase 10 — Workflow and skills
-- [ ] Phase 11 — Git/workspaces and recovery
+- [x] Phase 10 — Workflow and skills (`src/workflows/types.ts`, `src/workflows/registry.ts`, `test/phase10.test.ts`)
+- [-] Phase 11 — Git/workspaces and recovery
 - [ ] Phase 12 — Research and external integrations
 - [ ] Phase 13 — Memory and knowledge
 - [ ] Phase 14 — Observability and evaluation
