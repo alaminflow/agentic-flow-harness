@@ -2,7 +2,7 @@
 
 ## 1. Configuration Layering
 AFH merges configuration in order (highest priority last):
-1. Built-in defaults (`defaultAdapter: "opencode"`, `defaultWorkspaceMode: "worktree"`, `defaultRetryBudget: 2`, `uiPort: 4310`)
+1. Built-in defaults (`defaultAdapter: "agy"`, `defaultWorkspaceMode: "worktree"`, `defaultRetryBudget: 2`, `uiPort: 4310`)
 2. Global config: `~/.afh/config.json`
 3. Project config: `<repo>/.afh/config.json` (auto-created by `afh init`)
 4. Environment variables (`AFH_HOME`, `AFH_DB_PATH`, `AFH_ADAPTER`, `AFH_MODEL`, `AFH_LOG_LEVEL`, `AFH_LOG_JSON`, `AFH_UI_PORT`)
@@ -10,7 +10,7 @@ AFH merges configuration in order (highest priority last):
 ### Example `.afh/config.json`
 ```json
 {
-  "defaultAdapter": "opencode",
+  "defaultAdapter": "agy",
   "defaultWorkspaceMode": "worktree",
   "defaultRetryBudget": 2,
   "verificationChecks": [

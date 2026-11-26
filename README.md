@@ -2,13 +2,13 @@
 
 Local-first, agent-agnostic engineering automation harness built with TypeScript, Node.js (`>= 22`), and SQLite (`node:sqlite`).
 
-AFH wraps coding agents (**OpenCode** by default, plus **Claude Code** and **Antigravity**) with project discovery, bounded context & memory injection, isolated git worktrees, safety policies, independent test verification, bounded feedback retries, Markdown run reports, a full CLI (`afh`), and a local web dashboard (`afh ui`).
+AFH wraps coding agents (**Antigravity (`agy`)** by default, plus **OpenCode** and **Claude Code**) with project discovery, bounded context & memory injection, isolated git worktrees, safety policies, independent test verification, bounded feedback retries, Markdown run reports, a full CLI (`afh`), and a local web dashboard (`afh ui`).
 
 ## Prerequisites
 - **Node.js** `>= 22.0.0` (tested on `v24.19.0`)
 - **npm** `>= 10`
 - **Git**
-- At least one agent CLI on `PATH`: `opencode` (default), `claude`, or `agy`
+- At least one agent CLI on `PATH`: `agy` (default), `opencode`, or `claude`
 
 ## Install & Verify
 ```bash

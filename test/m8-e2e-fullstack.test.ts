@@ -85,8 +85,8 @@ if (count === 1) {
       await execFileAsync('git', ['add', '.gitignore'], { cwd: repoDir });
       await execFileAsync('git', ['commit', '-m', 'chore: ignore .afh'], { cwd: repoDir });
 
-      // 2. Run `afh quick` (uses default opencode + worktree + auto verification + retry)
-      const quickRes = JSON.parse((await run(['quick', 'Fix total(price, tax) in api/calc.mjs', '--json'])).stdout);
+      // 2. Run `afh quick` with opencode shim + worktree + auto verification + retry
+      const quickRes = JSON.parse((await run(['quick', 'Fix total(price, tax) in api/calc.mjs', '--adapter', 'opencode', '--json'])).stdout);
       assert.equal(quickRes.status, 'completed');
       assert.equal(quickRes.attempts, 2);
       assert.ok(quickRes.workspaceId);

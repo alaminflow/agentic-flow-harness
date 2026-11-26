@@ -226,7 +226,7 @@ export class ProjectRegistry {
     if (!fs.existsSync(configPath)) {
       fs.mkdirSync(afhDir, { recursive: true });
       const initialConfig: ProjectConfigFile = {
-        defaultAdapter: 'opencode',
+        defaultAdapter: 'agy',
         defaultWorkspaceMode: 'worktree',
         defaultRetryBudget: 2,
         verificationChecks: profile.suggestedChecks ?? [],

@@ -134,7 +134,7 @@ export function loadConfig(
   }
 
   const defaultAdapter =
-    envAdapter ?? projectCfg.defaultAdapter ?? globalCfg.defaultAdapter ?? 'opencode';
+    envAdapter ?? projectCfg.defaultAdapter ?? globalCfg.defaultAdapter ?? 'agy';
 
   const defaultModel =
     env.AFH_MODEL?.trim() || projectCfg.defaultModel || globalCfg.defaultModel;
