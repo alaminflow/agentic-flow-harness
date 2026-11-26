@@ -33,10 +33,12 @@
 - [x] Phase 3 tests (`test/phase3.test.ts`) and `README.md`
 
 ## Phase 4 — Project registry and context engine
-- [-] Register projects, path validation, repo analysis, targeted context retrieval, budget & provenance
+- [x] `ProjectRegistry` with path validation & repository analyzer (`src/core/project-registry.ts`)
+- [x] Bounded `ContextEngine` with provenance & byte/file budgets (`src/core/context-engine.ts`)
+- [x] Phase 4 tests (`test/phase4.test.ts`)
 
 ## Phase 5 — Agent adapter and execution
-- [ ] Stable adapter contract, OpenCode integration research & adapter, session tracking, cancellation, integration tests
+- [-] Stable adapter contract, OpenCode integration research & adapter, session tracking, cancellation, integration tests
 
 ## Phase 6 — Tool registry and execution
 - [ ] Schemas, registration, discovery, input validation, permissions, execution, initial fs/git/terminal/test tools
