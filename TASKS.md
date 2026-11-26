@@ -44,10 +44,12 @@
 - [x] Phase 5 tests (`test/phase5.test.ts`)
 
 ## Phase 6 — Tool registry and execution
-- [-] Schemas, registration, discovery, input validation, permissions, execution, initial fs/git/terminal/test tools
+- [x] `ToolRegistry` with schema validation & SQLite `tool_calls` logging (`src/tools/registry.ts`, `src/tools/types.ts`)
+- [x] Builtin bounded tools: `fs.read_file`, `git.status`, `terminal.exec` (`src/tools/builtin-tools.ts`)
+- [x] Phase 6 tests (`test/phase6.test.ts`)
 
 ## Phase 7 — Permissions, safety and isolation
-- [ ] Policy engine, approval flow, workspace/path boundaries, command/process control, secret handling, audit events
+- [-] Policy engine, approval flow, workspace/path boundaries, command/process control, secret handling, audit events
 
 ## Phase 8 — Verification and feedback
 - [ ] Profiles, checks, parsing, acceptance criteria, evidence, failure classification, bounded retries
