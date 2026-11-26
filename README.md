@@ -1,15 +1,77 @@
 # AlaminFlow Engineering Harness (AFH)
 
-**AFH** is a local-first, agent-agnostic engineering automation harness built with **TypeScript**, **Node.js (`>= 22`)**, and **SQLite (`node:sqlite`)** for a solo full-stack engineer.
+[![Node.js](https://img.shields.io/badge/node-%3E%3D22.0.0-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![SQLite](https://img.shields.io/badge/SQLite-node%3Asqlite-003B57?logo=sqlite&logoColor=white)](https://nodejs.org/api/sqlite.html)
+[![Tests](https://img.shields.io/badge/tests-43%20passing-brightgreen)](#testing--verification)
 
-Instead of running an AI coding agent directly with no guardrails or verification, AFH wraps around your agent runtime (**Antigravity `agy`** by default, plus **OpenCode**, **Claude Code**, and a deterministic **Mock** adapter) to manage:
-- **Project intelligence & layered config** (auto-detects package managers, frameworks, and verification scripts).
-- **Bounded task lifecycle & dependencies** (state-machine transitions and cycle-checked DAGs in SQLite).
-- **Context, memory & modular skills** (byte-budgeted file context, git-aware scoring, approved project conventions, and custom `.md`/`.json` skills).
-- **Git worktree isolation** (agents edit safely in isolated worktrees so your main working tree stays clean until you `afh diff` and `afh land`).
-- **Independent verification & feedback retries** (runs your real `typecheck`, `lint`, `build`, and `test` commands; feeds concrete failure logs back into retries).
-- **Policy & approval gates** (workspace boundary enforcement, dangerous command denial, approval persistence, and secret redaction).
-- **Run reports, CLI & local web dashboard** (Markdown run reports, full `afh` CLI, and `afh ui` dashboard on `127.0.0.1`).
+> **A local-first, agent-agnostic control and reliability harness for solo full-stack engineers.**
+
+AFH wraps coding agents (**Antigravity `agy`** by default, **OpenCode**, **Claude Code**, or a **Mock** adapter) with project intelligence, isolated git worktrees, independent test verification, bounded feedback retries, policy gates, SQLite persistence, a full CLI, and a local web dashboard.
+
+---
+
+## Table of Contents
+
+- [Why AFH?](#why-afh)
+- [Features](#features)
+- [Architecture](#architecture)
+- [Prerequisites](#prerequisites)
+- [Quick Start](#quick-start)
+- [Daily Full-Stack Workflow](#daily-full-stack-workflow)
+- [CLI Reference](#cli-reference)
+- [Configuration & Custom Skills](#configuration--custom-skills)
+- [Security & Safety Model](#security--safety-model)
+- [Testing & Verification](#testing--verification)
+- [Project Status & Roadmap](#project-status--roadmap)
+- [Documentation](#documentation)
+
+---
+
+## Why AFH?
+
+Running an AI coding agent directly in your repository leaves you with no task history, no test-backed verification gate, and changes mixed straight into your working tree. AFH fixes that:
+
+- **Independent verification:** Agents cannot mark a task complete by assertion alone — AFH runs your real `typecheck`, `lint`, `build`, and `test` commands and feeds concrete failures back into bounded retries.
+- **Git worktree isolation:** Code tasks run in isolated git worktrees (`--worktree` by default) so your main working tree stays clean until you review `afh diff` and apply with `afh land`.
+- **Agent-agnostic:** Switch between `agy`, `opencode`, and `claude` per repo or per run without changing your workflow.
+- **Zero external infra:** Built on TypeScript, Node.js (`>= 22`), and built-in `node:sqlite` — no Docker, Redis, or cloud database required.
+
+---
+
+## Features
+
+| Capability | Status | Details |
+|---|---|---|
+| **Runtime Adapters** | Built | `agy` (default), `opencode`, `claude`, `mock` via `AdapterRegistry` |
+| **Git Worktree Isolation** | Built | Automatic worktree creation, tracked + untracked `diff`, dirty-repo guard, `land` & `discard` |
+| **Independent Verifier** | Built | Auto-detects scripts (`typecheck`, `lint`, `build`, `test`, `pytest`, `cargo test`, `go test`) |
+| **Orchestrator & Resume** | Built | `plan`, `run`, `quick`, `resume` from SQLite checkpoints, `stop`, Markdown run reports |
+| **Policy & Approvals** | Built | Workspace path-traversal guard, hard-denied commands, `autoAllowCommands`, approval queue |
+| **Context, Memory & Workflows** | Built | Byte-bounded git-aware context, approved `MemoryStore`, 7 built-in workflows, `.afh/skills/` loader |
+| **CLI & Local Web Dashboard** | Built | Global `afh` CLI (`--json` supported) + `afh ui` dashboard on `127.0.0.1:4310` |
+| **MCP Integrations** | Planned | Not yet implemented (see [AFH_Master_System_Specification.md](./AFH_Master_System_Specification.md)) |
+
+---
+
+## Architecture
+
+```text
+User / CLI (`afh`) / Local UI (`afh ui`)
+  │
+  ▼
+TaskEngine (SQLite state machine & DAG dependencies)
+  │
+  ▼
+Orchestrator
+  ├── ProjectRegistry & Layered Config (~/.afh/config.json + .afh/config.json)
+  ├── ContextEngine + MemoryStore + Workflow/Skill Loader
+  ├── WorkspaceManager (isolated git worktree)
+  ├── AgentAdapter (agy | opencode | claude | mock)
+  ├── ToolRegistry + PolicyEngine (allow / require_approval / deny)
+  ├── Verifier (independent command checks + failure classification)
+  └── RunReporter (Markdown reports + SQLite artifacts & events)
+```
 
 ---
 
@@ -25,89 +87,77 @@ Instead of running an AI coding agent directly with no guardrails or verificatio
 
 ---
 
-## Installation & Verification
+## Quick Start
 
 ```bash
-# 1. Clone / enter the repository and install dependencies
-cd /home/asf/Harness/AFH
+# 1. Install dependencies
 npm install
 
-# 2. Type-check, build, and run the full test suite (43 tests across 25 suites)
+# 2. Type-check, build, and run all tests
 npm run typecheck
 npm test
 
-# 3. Link the `afh` CLI globally so you can run it from any repository
+# 3. Link `afh` globally
 npm link
 
 # 4. Verify database migrations and detected agent runtimes
 afh doctor
 ```
 
-Expected `afh doctor` output:
-- Initializes `~/.afh/afh.sqlite` (4 migrations applied).
-- Reports `defaultAdapter: "agy"` and availability/versions for `opencode`, `claude`, `agy`, and `mock`.
-
 ---
 
-## Daily Solo Full-Stack Workflow
+## Daily Full-Stack Workflow
 
-### 1. Initialize Any Repository (One-Time)
+### 1. Initialize a Repository
 ```bash
 cd ~/projects/my-fullstack-app
 afh init
 ```
-What `afh init` does:
-- Validates the directory and registers it in SQLite (`projects` table).
-- Detects your package manager (`pnpm`, `yarn`, `bun`, `npm`, `pip`, `cargo`, `go`), frameworks (`nextjs`, `react`, `vue`, `svelte`, `express`, `fastify`, `nestjs`, `hono`, `prisma`, `drizzle`, `tailwindcss`, `fastapi`, `django`), and scripts.
-- Scaffolds `.afh/config.json` with auto-detected `verificationChecks` (e.g., `typecheck`, `lint`, `build`, `test`).
-- Adds `.afh/` to `.gitignore`.
+`afh init` registers the repository, detects your package manager (`pnpm`, `yarn`, `bun`, `npm`, `pip`, `cargo`, `go`) and frameworks (`nextjs`, `react`, `vue`, `svelte`, `express`, `fastify`, `nestjs`, `hono`, `prisma`, `drizzle`, `tailwindcss`, `fastapi`, `django`), scaffolds `.afh/config.json`, and adds `.afh/` to `.gitignore`.
 
-### 2. Delegate a Bounded Task
-**Option A — One-shot (`afh quick`):**
+### 2. Delegate Work
 ```bash
+# Quick one-shot task (defaults to `agy` + isolated `--worktree`)
 afh quick "Add Zod validation to POST /api/orders and write unit tests"
-```
-**Option B — Structured (`create` → `plan` → `run`):**
-```bash
+
+# Or structured lifecycle:
 afh task create \
   --title "Fix cart total rounding" \
-  --description "Round subtotal to 2 decimal places and update cart tests" \
+  --description "Round subtotal to 2 decimal places and update unit tests" \
   --type bug-fix \
-  --criteria "All cart unit tests pass" \
+  --criteria "All cart tests pass" \
   --retry 2
 
 afh plan <taskId>
-afh run <taskId>                          # Uses default adapter (agy) + isolated git worktree
-afh run <taskId> --adapter opencode      # Override runtime for this run
+afh run <taskId>
+afh run <taskId> --adapter opencode
 afh run <taskId> --adapter claude --model sonnet
-afh run <taskId> --in-place              # Run directly in repo instead of worktree
+afh run <taskId> --in-place
 ```
 
-### 3. Review, Verify & Land Changes
-Because code tasks default to **`--worktree`**, your main repository remains untouched while the agent works and while `Verifier` runs your tests inside the worktree:
+### 3. Review, Verify & Land
 ```bash
-afh report <runId>       # Read the generated Markdown run report & verification evidence
-afh diff <runId>         # Inspect tracked + untracked git diff inside the worktree
-afh land <runId>         # Apply verified changes onto your repo and clean up worktree
-# Or discard unwanted changes:
+afh report <runId>       # Read Markdown run report & verification evidence
+afh diff <runId>         # Inspect tracked + untracked diff inside the worktree
+afh land <runId>         # Apply verified changes to your repo and clean up worktree
+# Or discard changes:
 afh discard <runId>
 ```
-> If your main repo has uncommitted changes, `afh land` blocks safely by default (pass `--force` to override).
 
-### 4. Monitor via CLI or Local Web Dashboard
+### 4. Monitor & Dashboard
 ```bash
-afh status               # JSON metrics (tasks, runs, tool calls, verification pass rate)
-afh logs [taskId]        # Audit events from SQLite
-afh ui                   # Starts local dashboard at http://127.0.0.1:4310
+afh status               # Print JSON metrics
+afh logs [taskId]        # View SQLite audit events
+afh ui                   # Open local web dashboard at http://127.0.0.1:4310
 ```
 
 ---
 
-## CLI Command Reference
+## CLI Reference
 
 | Command | Description |
 |---|---|
-| `afh init [--name <name>] [--path <dir>]` | Initialize repo, detect stack, create `.afh/config.json` |
+| `afh init [--name <name>] [--path <dir>]` | Initialize repo, detect stack, scaffold `.afh/config.json` |
 | `afh project add <path> \| list \| show [id] \| analyze [path]` | Manage registered repositories |
 | `afh task create --title "..." [--type ...] [--criteria ...] [--priority N] [--depend <id>]` | Create a bounded task |
 | `afh task list [--project <name>] [--status <s>]` | List tasks |
@@ -130,20 +180,19 @@ afh ui                   # Starts local dashboard at http://127.0.0.1:4310
 | `afh doctor` | Check config, SQLite migrations, and installed agent runtimes |
 | `afh ui [--port 4310]` | Start local web dashboard on `127.0.0.1` |
 
-Add `--json` to any command for machine-readable JSON output.
+Pass `--json` to any command for structured JSON output.
 
 ---
 
 ## Configuration & Custom Skills
 
 ### Layered Configuration
-Configuration is merged in order (later overrides earlier):
-1. **Built-in defaults**: `defaultAdapter: "agy"`, `defaultWorkspaceMode: "worktree"`, `defaultRetryBudget: 2`, `defaultTimeoutMs: 300000`, `uiPort: 4310`
-2. **Global config**: `~/.afh/config.json`
-3. **Project config**: `<repo>/.afh/config.json`
-4. **Environment variables**: `AFH_HOME`, `AFH_DB_PATH`, `AFH_ADAPTER`, `AFH_MODEL`, `AFH_LOG_LEVEL`, `AFH_LOG_JSON`, `AFH_UI_PORT`
+Merged in order (later overrides earlier):
+1. **Defaults:** `defaultAdapter: "agy"`, `defaultWorkspaceMode: "worktree"`, `defaultRetryBudget: 2`, `defaultTimeoutMs: 300000`, `uiPort: 4310`
+2. **Global:** `~/.afh/config.json`
+3. **Project:** `<repo>/.afh/config.json`
+4. **Environment:** `AFH_HOME`, `AFH_DB_PATH`, `AFH_ADAPTER`, `AFH_MODEL`, `AFH_LOG_LEVEL`, `AFH_LOG_JSON`, `AFH_UI_PORT`
 
-Example `<repo>/.afh/config.json`:
 ```json
 {
   "defaultAdapter": "agy",
@@ -158,46 +207,41 @@ Example `<repo>/.afh/config.json`:
 ```
 
 ### Custom Skills
-Drop Markdown (`.md`) or JSON (`.json`) skill files into:
-- Global: `~/.afh/skills/`
-- Project-specific: `<repo>/.afh/skills/`
+AFH loads `.md` and `.json` skill files from:
+- `~/.afh/skills/` (global)
+- `<repo>/.afh/skills/` (per-project)
 
-AFH automatically discovers and injects matching skills into the agent execution prompt.
-
----
-
-## Architecture & Project Layout
-
-```
-src/
-├── adapters/       # Runtime adapters (agy, opencode, claude, mock) & AdapterRegistry
-├── cli/            # Zero-dependency CLI parser and command handlers
-├── core/           # Config, logger, secret redaction, TaskEngine, ProjectRegistry,
-│                   # ContextEngine, PromptBuilder, Orchestrator, WorkspaceManager,
-│                   # MemoryStore, MetricsCollector, RunReporter
-├── db/             # node:sqlite connection, 4 migrations (13 tables), repositories
-├── policy/         # PolicyEngine (allow / require_approval / deny) & approvals
-├── research/       # SourceManager for citation-backed Markdown artifacts
-├── tools/          # ToolRegistry & bounded builtin tools (fs.read_file, git.status, terminal.exec)
-├── ui/             # Local HTTP server & single-page dashboard (127.0.0.1)
-├── verification/   # Independent Verifier & failure classification
-└── workflows/      # Built-in workflows & disk skill loader
-
-test/               # 25 test suites covering Phases 1–17 and Milestones 1–8
-docs/               # Usage guide, architecture overview, and ADRs
-```
-
-### Security & Reliability Guarantees
-- **Workspace boundaries**: `fs.read_file` rejects `../` traversal outside the workspace.
-- **Hard-denied commands**: `rm`, `mkfs`, `dd`, `shutdown`, `reboot`, `halt`, and `poweroff` are always denied by `PolicyEngine`, even if listed in project `autoAllowCommands`.
-- **Secret redaction**: API keys, bearer tokens, and sensitive object keys (`apiKey`, `token`, `secret`, `password`) are redacted in logs and run reports.
-- **Independent verification**: Tasks are never marked `completed` on agent assertion alone; configured verification commands must exit `0`.
+Loaded skills are automatically injected into the agent prompt by `Orchestrator`.
 
 ---
 
-## Further Documentation
-- [Usage & API Guide](./docs/usage-guide.md)
+## Security & Safety Model
+
+- **Workspace boundaries:** `fs.read_file` rejects `../` traversal outside the workspace.
+- **Hard-denied commands:** `rm`, `mkfs`, `dd`, `shutdown`, `reboot`, `halt`, and `poweroff` are always denied by `PolicyEngine`, even if added to `autoAllowCommands`.
+- **Approval gating:** Write and exec tool calls require explicit approval unless allowlisted.
+- **Secret redaction:** Bearer tokens, API keys, and sensitive keys (`apiKey`, `token`, `secret`, `password`) are masked in logs and run reports.
+- **Local-only UI:** `afh ui` binds strictly to `127.0.0.1`.
+
+---
+
+## Testing & Verification
+
+```bash
+npm run typecheck   # Strict TypeScript check
+npm run build       # Compile TypeScript to dist/
+npm test            # Run all 43 tests across 25 suites
+```
+
+---
+
+## Project Status & Roadmap
+
+All 17 specification phases and 8 daily-driver milestones are implemented and tested. See [TASKS.md](./TASKS.md) for the complete checklist.
+
+## Documentation
+
+- [Usage & Daily Workflow Guide](./docs/usage-guide.md)
 - [Architecture Overview](./docs/architecture.md)
 - [ADR 0001: Core Stack](./docs/adr/0001-core-stack.md)
-- [Implementation Checklist](./TASKS.md)
 - [Master System Specification](./AFH_Master_System_Specification.md)
