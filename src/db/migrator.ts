@@ -148,6 +148,19 @@ export const INITIAL_MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_events_task_run ON events(task_id, run_id);
     `,
   },
+  {
+    id: 3,
+    name: '003_task_dependencies',
+    upSql: `
+      CREATE TABLE IF NOT EXISTS task_dependencies (
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        depends_on_task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (task_id, depends_on_task_id),
+        CHECK (task_id != depends_on_task_id)
+      );
+    `,
+  },
 ];
 
 export function runMigrations(

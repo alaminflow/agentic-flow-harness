@@ -28,10 +28,12 @@
 - [x] Transactions (`withTransaction`), migrations, and integrity tests (`test/phase2.test.ts`)
 
 ## Phase 3 — Task management and lifecycle
-- [-] Task intake, CRUD, types, priorities, status transitions, dependencies, parent/subtasks, criteria, history
+- [x] SQLite migration `003_task_dependencies` (`task_dependencies` table)
+- [x] `TaskEngine` with status transition state machine, dependency cycle detection, and event history (`src/core/task-engine.ts`)
+- [x] Phase 3 tests (`test/phase3.test.ts`) and `README.md`
 
 ## Phase 4 — Project registry and context engine
-- [ ] Register projects, path validation, repo analysis, targeted context retrieval, budget & provenance
+- [-] Register projects, path validation, repo analysis, targeted context retrieval, budget & provenance
 
 ## Phase 5 — Agent adapter and execution
 - [ ] Stable adapter contract, OpenCode integration research & adapter, session tracking, cancellation, integration tests
