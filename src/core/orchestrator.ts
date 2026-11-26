@@ -240,6 +240,7 @@ export class Orchestrator {
         const existing = wsMgr.getById(workspaceId);
         if (existing && fs.existsSync(existing.path)) {
           workingDir = existing.path;
+          wsMgr.attachRun(workspaceId, run.id);
         }
       }
 

@@ -5,66 +5,32 @@
 
 ---
 
-## Phase 0 — Requirements, architecture and bootstrap
-- [x] Initialize git repository
-- [x] Create `.gitignore`
-- [x] Create `TASKS.md` progress tracker
-- [x] Create initial architecture & ADR baseline (`docs/architecture.md`, `docs/adr/0001-core-stack.md`)
-- [x] Initial git commit for Phase 0 baseline
+## Core Foundation (Phases 0–17)
+- [x] Phase 0 — Git bootstrap, `TASKS.md`, architecture & ADR baseline
+- [x] Phase 1 — TypeScript/Node.js setup, logger, config, SQLite migrator, CLI skeleton
+- [x] Phase 2 — Typed schemas, SQLite core tables (`002_core_tables`), transactions & repositories
+- [x] Phase 3 — Task lifecycle state machine, dependencies (`003_task_dependencies`) & cycle detection
+- [x] Phase 4 — Project registry, repo analyzer & bounded context engine
+- [x] Phase 5 — `AgentAdapter` contract, `OpenCodeAdapter` & `MockAgentAdapter`
+- [x] Phase 6 — `ToolRegistry` & builtin bounded tools (`fs.read_file`, `git.status`, `terminal.exec`)
+- [x] Phase 7 — `PolicyEngine` (`allow` / `require_approval` / `deny`) & SQLite approvals
+- [x] Phase 8 — Independent `Verifier`, failure classification & SQLite evidence
+- [x] Phase 9 — `Orchestrator` with bounded feedback retries & checkpoints
+- [x] Phase 10 — `WorkflowRegistry` & skills layer
+- [x] Phase 11 — `WorkspaceManager` for isolated git worktrees
+- [x] Phase 12 — `SourceManager` for citation-backed research artifacts
+- [x] Phase 13 — `MemoryStore` (`004_memory_entries`)
+- [x] Phase 14 — `MetricsCollector` observability metrics
+- [x] Phase 15 — CLI subcommands
+- [x] Phase 16 — Local HTTP UI server (`127.0.0.1`)
+- [x] Phase 17 — Hardening & SQLite backup/restore verification
 
-## Phase 1 — Core foundation
-- [x] Initialize `package.json` (TypeScript, ESM, Node >= 22, scripts)
-- [x] Configure `tsconfig.json` (strict mode, NodeNext/ESNext)
-- [x] Set up test runner (Node native `node:test`)
-- [x] Implement structured logger (`src/core/logger.ts`)
-- [x] Implement environment & config validation (`src/core/config.ts`)
-- [x] Implement SQLite connection & migration runner (`src/db/connection.ts`, `src/db/migrator.ts`)
-- [x] Bootstrap CLI entrypoint (`src/cli/index.ts`)
-- [x] Verify Phase 1 gate (build, tests, CLI starts, DB initializes, config & logs work)
-
-## Phase 2 — Data models and persistence
-- [x] Typed schemas & repositories (`src/db/types.ts`, `src/db/repositories.ts`)
-- [x] SQLite migration `002_core_tables` (`projects`, `tasks`, `runs`, `sessions`, `events`, `tool_calls`, `approvals`, `checkpoints`, `workspaces`, `artifacts`, `verifications`)
-- [x] Transactions (`withTransaction`), migrations, and integrity tests (`test/phase2.test.ts`)
-
-## Phase 3 — Task management and lifecycle
-- [x] SQLite migration `003_task_dependencies` (`task_dependencies` table)
-- [x] `TaskEngine` with status transition state machine, dependency cycle detection, and event history (`src/core/task-engine.ts`)
-- [x] Phase 3 tests (`test/phase3.test.ts`) and `README.md`
-
-## Phase 4 — Project registry and context engine
-- [x] `ProjectRegistry` with path validation & repository analyzer (`src/core/project-registry.ts`)
-- [x] Bounded `ContextEngine` with provenance & byte/file budgets (`src/core/context-engine.ts`)
-- [x] Phase 4 tests (`test/phase4.test.ts`)
-
-## Phase 5 — Agent adapter and execution
-- [x] Stable `AgentAdapter` contract (`src/adapters/types.ts`)
-- [x] `OpenCodeAdapter` with runtime detection, bounded execution & cancellation (`src/adapters/opencode-adapter.ts`)
-- [x] `MockAgentAdapter` for deterministic offline testing (`src/adapters/mock-adapter.ts`)
-- [x] Phase 5 tests (`test/phase5.test.ts`)
-
-## Phase 6 — Tool registry and execution
-- [x] `ToolRegistry` with schema validation & SQLite `tool_calls` logging (`src/tools/registry.ts`, `src/tools/types.ts`)
-- [x] Builtin bounded tools: `fs.read_file`, `git.status`, `terminal.exec` (`src/tools/builtin-tools.ts`)
-- [x] Phase 6 tests (`test/phase6.test.ts`)
-
-## Phase 7 — Permissions, safety and isolation
-- [x] `PolicyEngine` with `allow` / `require_approval` / `deny` rules & SQLite `approvals` persistence (`src/policy/policy-engine.ts`)
-- [x] `ToolRegistry` policy enforcement integration (`src/tools/registry.ts`)
-- [x] Phase 7 security & threat tests (`test/phase7.test.ts`)
-
-## Phase 8 — Verification and feedback
-- [-] Profiles, checks, parsing, acceptance criteria, evidence, failure classification, bounded retries
-
-## Phase 9 — Orchestration and autonomous loop
-- [ ] Run lifecycle, context, workflow coordination, agent/tool execution, retry, checkpoint, resume, recovery
-
-## Phases 10–17 (Post-Release A)
-- [x] Phase 10 — Workflow and skills (`src/workflows/types.ts`, `src/workflows/registry.ts`, `test/phase10.test.ts`)
-- [x] Phase 11 — Git/workspaces and recovery (`src/core/workspace-manager.ts`, `test/phase11.test.ts`)
-- [x] Phase 12 — Research and external integrations (`src/research/source-manager.ts`, `test/phase12.test.ts`)
-- [x] Phase 13 — Memory and knowledge (`004_memory_entries`, `src/core/memory-store.ts`, `test/phase13.test.ts`)
-- [x] Phase 14 — Observability and evaluation (`src/core/metrics.ts`, `test/phase14.test.ts`)
-- [x] Phase 15 — CLI and usability (`src/cli/index.ts`, `test/phase15.test.ts`)
-- [x] Phase 16 — Optional UI (`src/ui/server.ts`, `test/phase16.test.ts`)
-- [x] Phase 17 — Hardening (`test/phase17.test.ts` — failure injection, retry exhaustion, SQLite backup/restore)
+## Daily-Driver Completion Milestones (M1–M8)
+- [x] **M1** — Layered config (`~/.afh/config.json` + `.afh/config.json` + env), secret redaction, full-stack repo profiling & `initProject`
+- [x] **M2** — Production adapters (`OpenCodeAdapter` v2, `ClaudeCodeAdapter`, `AntigravityAdapter`), `AdapterRegistry` & `SessionRepository`
+- [x] **M3** — Prompt assembly (`buildExecutionPrompt`), git-aware `ContextEngine`, approved memory injection & disk skill loader
+- [x] **M4** — Git worktree diff/land/cleanup, dirty-repo protection & `PolicyEngine` `autoAllowCommands` / pending approvals
+- [x] **M5** — `Orchestrator` v2 (`planTask`, worktree-isolated `runTask`, `resumeRun`, `stopRun`, `RunReporter` Markdown artifacts)
+- [x] **M6** — Complete daily-driver `afh` CLI (`init`, `project`, `task`, `plan`, `run`, `quick`, `resume`, `stop`, `verify`, `diff`, `land`, `discard`, `approve`, `memory`, `workflow`, `logs`, `report`, `status`, `doctor`, `ui`)
+- [x] **M7** — Local Web Dashboard (`src/ui/dashboard.ts`, `src/ui/server.ts`) with tasks, runs inspector, and approval queue
+- [x] **M8** — Full-stack CLI E2E benchmark (`test/m8-e2e-fullstack.test.ts`), global `npm link`, and complete documentation

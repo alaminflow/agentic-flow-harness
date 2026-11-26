@@ -48,9 +48,27 @@ export class WorkspaceManager {
   }
 
   getByRunId(runId: string): WorkspaceRecord | undefined {
-    return this.db
+    const direct = this.db
       .prepare('SELECT * FROM workspaces WHERE run_id = ? ORDER BY created_at DESC LIMIT 1')
       .get(runId) as unknown as WorkspaceRecord | undefined;
+    if (direct) return direct;
+
+    // Fallback: if a task retried across multiple runs, find the active workspace for any sibling run of the same task
+    return this.db
+      .prepare(
+        `SELECT w.* FROM workspaces w
+         INNER JOIN runs r1 ON r1.id = w.run_id
+         INNER JOIN runs r2 ON r2.task_id = r1.task_id
+         WHERE r2.id = ?
+         ORDER BY w.created_at DESC LIMIT 1`
+      )
+      .get(runId) as unknown as WorkspaceRecord | undefined;
+  }
+
+  attachRun(workspaceId: string, runId: string): void {
+    this.db
+      .prepare('UPDATE workspaces SET run_id = ? WHERE id = ?')
+      .run(runId, workspaceId);
   }
 
   async createWorktree(

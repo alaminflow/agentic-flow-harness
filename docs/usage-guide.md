@@ -1,65 +1,61 @@
-# AFH Usage & API Guide
+# AFH Daily Workflow & API Guide
 
-## 1. Environment Variables
+## 1. Configuration Layering
+AFH merges configuration in order (highest priority last):
+1. Built-in defaults (`defaultAdapter: "opencode"`, `defaultWorkspaceMode: "worktree"`, `defaultRetryBudget: 2`, `uiPort: 4310`)
+2. Global config: `~/.afh/config.json`
+3. Project config: `<repo>/.afh/config.json` (auto-created by `afh init`)
+4. Environment variables (`AFH_HOME`, `AFH_DB_PATH`, `AFH_ADAPTER`, `AFH_MODEL`, `AFH_LOG_LEVEL`, `AFH_LOG_JSON`, `AFH_UI_PORT`)
 
-| Variable | Default | Description |
-|---|---|---|
-| `AFH_HOME` | `~/.afh` | Base directory for AFH state |
-| `AFH_DB_PATH` | `~/.afh/afh.sqlite` | SQLite database path (or `:memory:` for ephemeral runs) |
-| `AFH_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error` |
-| `AFH_LOG_JSON` | `false` | Set `1` or `true` for JSON-formatted logs |
-
-## 2. Core Subsystems
-
-- **Persistence (`src/db/`)**: `openDatabase()`, `withTransaction()`, `runMigrations()`, `createRepositories()`.
-- **Project & Context (`src/core/project-registry.ts`, `src/core/context-engine.ts`)**: `ProjectRegistry` validates paths and profiles repositories; `retrieveContext()` gathers bounded, provenance-tagged files.
-- **Task Lifecycle (`src/core/task-engine.ts`)**: `TaskEngine` enforces valid status transitions, dependency cycle detection, and event logging.
-- **Agent Adapters (`src/adapters/`)**: `AgentAdapter` interface with `OpenCodeAdapter` (CLI runtime) and `MockAgentAdapter` (offline testing).
-- **Tools & Policy (`src/tools/`, `src/policy/`)**: `ToolRegistry` (`fs.read_file`, `git.status`, `terminal.exec`) guarded by `PolicyEngine` (`allow`, `require_approval`, `deny`) with SQLite `tool_calls` and `approvals` audit logs.
-- **Verification & Orchestration (`src/verification/verifier.ts`, `src/core/orchestrator.ts`)**: `Verifier` runs independent checks and feeds failures into `Orchestrator` bounded retries.
-- **Workspaces, Research, Memory, Metrics, UI**: `WorkspaceManager` (git worktrees), `SourceManager` (citation reports), `MemoryStore`, `MetricsCollector`, `createUiServer`.
-
-## 3. Programmatic Example
-
-```ts
-import { loadConfig } from '../dist/src/core/config.js';
-import { openDatabase } from '../dist/src/db/connection.js';
-import { runMigrations } from '../dist/src/db/migrator.js';
-import { ProjectRegistry } from '../dist/src/core/project-registry.js';
-import { TaskEngine } from '../dist/src/core/task-engine.js';
-import { Orchestrator } from '../dist/src/core/orchestrator.js';
-import { OpenCodeAdapter } from '../dist/src/adapters/opencode-adapter.js';
-
-const config = loadConfig();
-const db = openDatabase(config.dbPath);
-runMigrations(db);
-
-const project = new ProjectRegistry(db).registerProject('my-app', '/path/to/my-app');
-const task = new TaskEngine(db).createTask({
-  projectId: project.id,
-  title: 'Fix validation bug',
-  description: 'Return 400 on empty email.',
-  type: 'bug-fix',
-  retryBudget: 2,
-});
-
-const result = await new Orchestrator(db).runTask({
-  taskId: task.id,
-  adapter: new OpenCodeAdapter(),
-  verificationProfile: {
-    name: 'tests',
-    checks: [{ name: 'unit', command: 'npm', args: ['test'] }],
-  },
-});
-
-console.log(result);
-db.close();
+### Example `.afh/config.json`
+```json
+{
+  "defaultAdapter": "opencode",
+  "defaultWorkspaceMode": "worktree",
+  "defaultRetryBudget": 2,
+  "verificationChecks": [
+    { "name": "typecheck", "command": "npm", "args": ["run", "typecheck"] },
+    { "name": "test", "command": "npm", "args": ["test"] }
+  ]
+}
 ```
+> **Security invariant:** Project configuration cannot disable safety `deny` rules (`rm`, `mkfs`, `dd`, `shutdown`, `reboot`) or override `AFH_HOME` / `AFH_DB_PATH`.
 
-## 4. Verification Commands
+## 2. Complete CLI Reference
 
+### Setup & Projects
+- `afh init [--name <name>]` — Register current repo, auto-detect frameworks/scripts, create `.afh/config.json`, add `.afh/` to `.gitignore`.
+- `afh project add <path> | list | show [idOrName] | analyze [path]` — Manage registered codebases.
+- `afh doctor [--json]` — Verify config, SQLite migrations, and probe installed `opencode`, `claude`, `agy`, and `mock` runtimes.
+
+### Tasks, Planning & Execution
+- `afh task create --title "..." [--description "..."] [--type feature|bug-fix|refactor|test|...] [--criteria "..."] [--priority N] [--depend <id>]`
+- `afh task list [--project <name>] [--status <status>]`
+- `afh task show <id>` / `afh task cancel <id>` / `afh task depend <id> <depId>`
+- `afh plan <taskId>` — Analyze context and verification checks before running.
+- `afh run <taskId> [--adapter opencode|claude|agy|mock] [--model <m>] [--workflow <w>] [--worktree|--in-place]`
+- `afh quick "<prompt>" [options]` — Create and run a bounded task in one step.
+- `afh resume <runId>` — Resume a failed or interrupted run using its last checkpoint and active worktree.
+- `afh stop <runId>` — Stop an active run.
+- `afh verify [--project <name>]` — Run verification checks standalone.
+
+### Git Worktrees & Approvals
+- `afh diff <runId>` — Show tracked + untracked diff from the run's isolated worktree.
+- `afh land <runId> [--force]` — Apply verified worktree changes back onto your repository and clean up the worktree/branch.
+- `afh discard <runId>` — Discard worktree changes and clean up.
+- `afh approve list | accept <id> | deny <id>` — Manage pending policy approvals.
+
+### Knowledge, Workflows, Logs & Dashboard
+- `afh memory add <decision|convention|fact|lesson> "<content>"` / `approve <id>` / `search <q>` / `list` / `delete <id>`
+- `afh workflow list | show <name>` — Inspect built-in workflows and custom `.md`/`.json` skills from `~/.afh/skills/` and `<repo>/.afh/skills/`.
+- `afh logs [taskId]` — View SQLite audit events.
+- `afh report <runId>` — Print the generated Markdown run report.
+- `afh status` — Print system metrics.
+- `afh ui [--port 4310]` — Launch the local web dashboard at `http://127.0.0.1:4310`.
+
+## 3. Verification Commands
 ```bash
-npm run typecheck   # TypeScript type-check only
+npm run typecheck   # Strict TypeScript check
 npm run build       # Compile to dist/
-npm test            # Build + run all 29 tests
+npm test            # Full automated test suite
 ```
