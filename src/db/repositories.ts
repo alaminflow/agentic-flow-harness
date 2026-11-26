@@ -70,6 +70,13 @@ export class ProjectRepository {
       .prepare('SELECT * FROM projects ORDER BY created_at DESC')
       .all() as unknown as ProjectRecord[];
   }
+
+  updateProfile(id: string, profileJson: string): ProjectRecord | undefined {
+    this.db
+      .prepare(`UPDATE projects SET profile_json = ?, updated_at = datetime('now') WHERE id = ?`)
+      .run(profileJson, id);
+    return this.findById(id);
+  }
 }
 
 export class TaskRepository {

@@ -1,3 +1,5 @@
+import { redactSecrets, redactValue } from './redact.js';
+
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
 const LEVEL_PRIORITY: Record<LogLevel, number> = {
@@ -44,11 +46,16 @@ export class Logger {
       return;
     }
 
+    const safeContext =
+      context && Object.keys(context).length > 0
+        ? (redactValue(context) as Record<string, unknown>)
+        : undefined;
+
     const entry: LogEntry = {
       timestamp: new Date().toISOString(),
       level,
-      message,
-      ...(context && Object.keys(context).length > 0 ? { context } : {}),
+      message: redactSecrets(message),
+      ...(safeContext ? { context: safeContext } : {}),
     };
 
     const line = this.json
