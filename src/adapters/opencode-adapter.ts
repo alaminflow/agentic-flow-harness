@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { promisify } from 'node:util';
+import type { ChildProcess } from 'node:child_process';
+import { probeCliVersion, spawnCliProcess } from './process-runner.js';
 import type {
   AgentAdapter,
   AgentExecutionRequest,
@@ -9,7 +9,42 @@ import type {
   RuntimeCapabilities,
 } from './types.js';
 
-const execFileAsync = promisify(execFile);
+function parseOpenCodeJsonOutput(raw: string): { text: string; externalSessionId?: string } {
+  const lines = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const textParts: string[] = [];
+  let externalSessionId: string | undefined;
+  let parsedAny = false;
+
+  for (const line of lines) {
+    if (!line.startsWith('{')) continue;
+    try {
+      const evt = JSON.parse(line) as Record<string, unknown>;
+      parsedAny = true;
+      if (typeof evt.sessionID === 'string' && !externalSessionId) {
+        externalSessionId = evt.sessionID;
+      } else if (typeof evt.sessionId === 'string' && !externalSessionId) {
+        externalSessionId = evt.sessionId;
+      }
+      if (evt.type === 'text' && evt.part && typeof evt.part === 'object') {
+        const partText = (evt.part as Record<string, unknown>).text;
+        if (typeof partText === 'string') textParts.push(partText);
+      } else if (typeof evt.content === 'string') {
+        textParts.push(evt.content);
+      }
+    } catch {
+      // Non-JSON line; ignore
+    }
+  }
+
+  return {
+    text: parsedAny && textParts.length > 0 ? textParts.join('\n') : raw,
+    externalSessionId,
+  };
+}
 
 export class OpenCodeAdapter implements AgentAdapter {
   readonly name = 'opencode';
@@ -18,25 +53,14 @@ export class OpenCodeAdapter implements AgentAdapter {
   constructor(private readonly binaryPath: string = 'opencode') {}
 
   async detectRuntime(): Promise<RuntimeCapabilities> {
-    try {
-      const { stdout } = await execFileAsync(this.binaryPath, ['--version'], {
-        timeout: 3000,
-      });
-      return {
-        name: this.name,
-        available: true,
-        version: stdout.trim(),
-        supportsStreaming: true,
-        supportsCancellation: true,
-      };
-    } catch {
-      return {
-        name: this.name,
-        available: false,
-        supportsStreaming: true,
-        supportsCancellation: true,
-      };
-    }
+    const probe = await probeCliVersion(this.binaryPath);
+    return {
+      name: this.name,
+      available: probe.available,
+      ...(probe.version ? { version: probe.version } : {}),
+      supportsStreaming: true,
+      supportsCancellation: true,
+    };
   }
 
   async startSession(workingDirectory: string): Promise<AgentSession> {
@@ -48,82 +72,46 @@ export class OpenCodeAdapter implements AgentAdapter {
     };
   }
 
+  buildArgs(request: AgentExecutionRequest): string[] {
+    const args = ['run', '--format', 'json', '--archived'];
+    if (request.model) {
+      args.push('--model', request.model);
+    }
+    if (request.externalSessionId) {
+      args.push('--session', request.externalSessionId);
+    }
+    args.push(request.prompt);
+    return args;
+  }
+
   async executeTask(request: AgentExecutionRequest): Promise<AgentExecutionResult> {
-    const start = Date.now();
-    const timeoutMs = request.timeoutMs ?? 120_000;
-
-    return new Promise((resolve) => {
-      let stdout = '';
-      let stderr = '';
-      let cancelled = false;
-      let settled = false;
-
-      const child = spawn(this.binaryPath, ['run', request.prompt], {
-        cwd: request.workingDirectory,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-
-      this.activeProcesses.set(request.sessionId, child);
-
-      const finish = (exitCode: number | null) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        this.activeProcesses.delete(request.sessionId);
-        resolve({
-          sessionId: request.sessionId,
-          success: !cancelled && exitCode === 0,
-          output: stdout,
-          errorOutput: stderr,
-          exitCode,
-          cancelled,
-          durationMs: Date.now() - start,
-        });
-      };
-
-      const timer = setTimeout(() => {
-        cancelled = true;
-        child.kill('SIGTERM');
-        stderr += `\nExecution timed out after ${timeoutMs}ms.`;
-        finish(null);
-      }, timeoutMs);
-
-      if (request.signal) {
-        request.signal.addEventListener(
-          'abort',
-          () => {
-            cancelled = true;
-            child.kill('SIGTERM');
-            finish(null);
-          },
-          { once: true }
-        );
-      }
-
-      child.stdout?.on('data', (chunk: Buffer) => {
-        stdout += chunk.toString('utf8');
-      });
-
-      child.stderr?.on('data', (chunk: Buffer) => {
-        stderr += chunk.toString('utf8');
-      });
-
-      child.on('error', (err) => {
-        stderr += err.message;
-        finish(1);
-      });
-
-      child.on('close', (code) => {
-        finish(code);
-      });
+    const res = await spawnCliProcess({
+      binaryPath: this.binaryPath,
+      args: this.buildArgs(request),
+      cwd: request.workingDirectory,
+      sessionId: request.sessionId,
+      timeoutMs: request.timeoutMs ?? 300_000,
+      signal: request.signal,
+      onOutput: request.onOutput,
+      activeProcesses: this.activeProcesses,
     });
+
+    const parsed = parseOpenCodeJsonOutput(res.stdout);
+    return {
+      sessionId: request.sessionId,
+      ...(parsed.externalSessionId ? { externalSessionId: parsed.externalSessionId } : {}),
+      success: !res.cancelled && res.exitCode === 0,
+      output: parsed.text,
+      errorOutput: res.stderr,
+      exitCode: res.exitCode,
+      cancelled: res.cancelled,
+      durationMs: res.durationMs,
+    };
   }
 
   async cancelSession(sessionId: string): Promise<boolean> {
     const child = this.activeProcesses.get(sessionId);
-    if (!child) {
-      return false;
-    }
+    if (!child) return false;
     child.kill('SIGTERM');
     this.activeProcesses.delete(sessionId);
     return true;

@@ -5,6 +5,7 @@ import type {
   ProjectRecord,
   RunRecord,
   RunStatus,
+  SessionRecord,
   TaskRecord,
   TaskStatus,
   TaskType,
@@ -203,11 +204,52 @@ export class EventRepository {
   }
 }
 
+export class SessionRepository {
+  constructor(private readonly db: DatabaseSync) {}
+
+  create(runId: string, runtimeName: string, externalSessionId?: string): SessionRecord {
+    const id = crypto.randomUUID();
+    this.db
+      .prepare(
+        `INSERT INTO sessions (id, run_id, runtime_name, external_session_id, status)
+         VALUES (?, ?, ?, ?, 'active')`
+      )
+      .run(id, runId, runtimeName, externalSessionId ?? null);
+    return this.findById(id)!;
+  }
+
+  findById(id: string): SessionRecord | undefined {
+    return this.db
+      .prepare('SELECT * FROM sessions WHERE id = ?')
+      .get(id) as SessionRecord | undefined;
+  }
+
+  update(id: string, status: string, externalSessionId?: string): SessionRecord | undefined {
+    this.db
+      .prepare(
+        `UPDATE sessions
+         SET status = ?,
+             external_session_id = COALESCE(?, external_session_id),
+             updated_at = datetime('now')
+         WHERE id = ?`
+      )
+      .run(status, externalSessionId ?? null, id);
+    return this.findById(id);
+  }
+
+  listByRun(runId: string): SessionRecord[] {
+    return this.db
+      .prepare('SELECT * FROM sessions WHERE run_id = ? ORDER BY created_at ASC')
+      .all(runId) as unknown as SessionRecord[];
+  }
+}
+
 export function createRepositories(db: DatabaseSync) {
   return {
     projects: new ProjectRepository(db),
     tasks: new TaskRepository(db),
     runs: new RunRepository(db),
+    sessions: new SessionRepository(db),
     events: new EventRepository(db),
   };
 }

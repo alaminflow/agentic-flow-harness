@@ -11,18 +11,23 @@ export interface AgentSession {
   runtimeName: string;
   workingDirectory: string;
   startedAt: string;
+  externalSessionId?: string;
 }
 
 export interface AgentExecutionRequest {
   sessionId: string;
   prompt: string;
   workingDirectory: string;
+  model?: string;
+  externalSessionId?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
+  onOutput?: (chunk: string) => void;
 }
 
 export interface AgentExecutionResult {
   sessionId: string;
+  externalSessionId?: string;
   success: boolean;
   output: string;
   errorOutput: string;
