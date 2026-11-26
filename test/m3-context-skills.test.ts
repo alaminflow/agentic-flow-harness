@@ -65,6 +65,14 @@ describe('Milestone 3: Real Context, Memory Injection & Modular Skills', () => {
       assert.ok(prompt.includes('Always validate inputs with Zod.'));
       assert.ok(prompt.includes('export function verifyToken()'));
       assert.ok(prompt.includes('Acceptance Criteria'));
+
+      // Also verify directory-style SKILL.md loading (agency-style)
+      const dirSkillPath = path.join(homeDir, 'skills', 'agency-api-tester');
+      fs.mkdirSync(dirSkillPath, { recursive: true });
+      fs.writeFileSync(path.join(dirSkillPath, 'SKILL.md'), '# API Tester\nTest all HTTP status codes.');
+      const wfReg2 = new WorkflowRegistry();
+      loadSkillsFromDisk(wfReg2, homeDir);
+      assert.ok(wfReg2.getSkill('agency-api-tester')?.instructions.includes('Test all HTTP status codes.'));
     } finally {
       db.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });

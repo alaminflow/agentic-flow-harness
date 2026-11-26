@@ -54,13 +54,55 @@ export class WorkflowRegistry {
 
 export function registerDefaultWorkflows(registry: WorkflowRegistry): void {
   const defaults: WorkflowDefinition[] = [
-    { name: 'analysis', version: '1.0.0', taskType: 'analysis', description: 'Analyze codebase or issue', requiredSkills: [] },
-    { name: 'feature', version: '1.0.0', taskType: 'feature', description: 'Implement a bounded feature', requiredSkills: [] },
-    { name: 'bug-fix', version: '1.0.0', taskType: 'bug-fix', description: 'Diagnose and fix a bug', requiredSkills: [] },
-    { name: 'refactor', version: '1.0.0', taskType: 'refactor', description: 'Refactor existing code', requiredSkills: [] },
-    { name: 'review', version: '1.0.0', taskType: 'code-review', description: 'Review code changes', requiredSkills: [] },
-    { name: 'test', version: '1.0.0', taskType: 'test', description: 'Write and run tests', requiredSkills: [] },
-    { name: 'documentation', version: '1.0.0', taskType: 'documentation', description: 'Update documentation', requiredSkills: [] },
+    {
+      name: 'analysis',
+      version: '1.0.0',
+      taskType: 'analysis',
+      description: 'Analyze codebase or issue',
+      requiredSkills: ['agency-codebase-onboarding-engineer', 'agency-software-architect'],
+    },
+    {
+      name: 'feature',
+      version: '1.0.0',
+      taskType: 'feature',
+      description: 'Implement a bounded feature',
+      requiredSkills: ['agency-backend-architect', 'agency-frontend-developer', 'agency-database-optimizer'],
+    },
+    {
+      name: 'bug-fix',
+      version: '1.0.0',
+      taskType: 'bug-fix',
+      description: 'Diagnose and fix a bug',
+      requiredSkills: ['agency-code-reviewer', 'auto-test-writer'],
+    },
+    {
+      name: 'refactor',
+      version: '1.0.0',
+      taskType: 'refactor',
+      description: 'Refactor existing code',
+      requiredSkills: ['agency-software-architect', 'agency-code-reviewer'],
+    },
+    {
+      name: 'review',
+      version: '1.0.0',
+      taskType: 'code-review',
+      description: 'Review code changes',
+      requiredSkills: ['agency-code-reviewer', 'agency-application-security-engineer'],
+    },
+    {
+      name: 'test',
+      version: '1.0.0',
+      taskType: 'test',
+      description: 'Write and run tests',
+      requiredSkills: ['auto-test-writer', 'agency-api-tester'],
+    },
+    {
+      name: 'documentation',
+      version: '1.0.0',
+      taskType: 'documentation',
+      description: 'Update documentation',
+      requiredSkills: ['agency-codebase-onboarding-engineer'],
+    },
   ];
   for (const wf of defaults) {
     registry.registerWorkflow(wf);

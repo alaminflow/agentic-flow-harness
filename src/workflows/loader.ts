@@ -10,8 +10,32 @@ function loadSkillsFromDir(dirPath: string, registry: WorkflowRegistry): number 
 
   let loaded = 0;
   for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
-    if (!entry.isFile()) continue;
     const fullPath = path.join(dirPath, entry.name);
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(fullPath);
+    } catch {
+      continue;
+    }
+
+    if (stat.isDirectory()) {
+      const skillMd = path.join(fullPath, 'SKILL.md');
+      if (fs.existsSync(skillMd)) {
+        const instructions = fs.readFileSync(skillMd, 'utf8').trim();
+        if (instructions) {
+          registry.registerSkill({
+            name: entry.name,
+            description: `Skill loaded from ${entry.name}/SKILL.md`,
+            instructions,
+          });
+          loaded++;
+        }
+      }
+      continue;
+    }
+
+    if (!stat.isFile()) continue;
+
     if (entry.name.endsWith('.json')) {
       try {
         const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf8')) as SkillDefinition;

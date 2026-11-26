@@ -256,13 +256,14 @@ export class Orchestrator {
       });
 
       const memories = this.memoryStore.search('', project.id);
+      const selectedSkills = this.selectSkillsForWorkflow(wfReg, workflow?.requiredSkills ?? []);
       const prompt = buildExecutionPrompt({
         project,
         task,
         context,
         memories,
         workflow,
-        skills: wfReg.listSkills(),
+        skills: selectedSkills,
         previousFeedback: lastFeedback || undefined,
       });
 
@@ -380,6 +381,27 @@ export class Orchestrator {
       reportPath: report.path,
       changedFiles,
     };
+  }
+
+  private selectSkillsForWorkflow(wfReg: WorkflowRegistry, requiredNames: string[]) {
+    const MAX_SKILL_CHARS = 4000;
+    const all = wfReg.listSkills();
+    const matched = requiredNames
+      .map((name) => wfReg.getSkill(name))
+      .filter((s): s is NonNullable<typeof s> => Boolean(s));
+
+    // Also include non-agency project-local skills (skills not starting with "agency-")
+    const customSkills = all.filter(
+      (s) => !s.name.startsWith('agency-') && !matched.some((m) => m.name === s.name)
+    );
+
+    return [...matched, ...customSkills].slice(0, 4).map((s) => ({
+      ...s,
+      instructions:
+        s.instructions.length > MAX_SKILL_CHARS
+          ? s.instructions.slice(0, MAX_SKILL_CHARS) + '\n...[truncated]'
+          : s.instructions,
+    }));
   }
 
   private resolveVerificationProfile(
