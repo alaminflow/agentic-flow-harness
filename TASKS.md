@@ -1,0 +1,58 @@
+# AFH — Implementation Task List
+
+> Living progress tracker for **AlaminFlow Engineering Harness (AFH)** following [AFH_Master_System_Specification.md](./AFH_Master_System_Specification.md).
+> Legend: `[x]` Complete | `[-]` In Progress | `[ ]` Pending
+
+---
+
+## Phase 0 — Requirements, architecture and bootstrap
+- [x] Initialize git repository
+- [x] Create `.gitignore`
+- [x] Create `TASKS.md` progress tracker
+- [x] Create initial architecture & ADR baseline (`docs/architecture.md`, `docs/adr/0001-core-stack.md`)
+- [x] Initial git commit for Phase 0 baseline
+
+## Phase 1 — Core foundation
+- [-] Initialize `package.json` (TypeScript, ESM, Node >= 22, scripts)
+- [ ] Configure `tsconfig.json` (strict mode, NodeNext/ESNext)
+- [ ] Set up test runner (Node native `node:test` + `tsx` or `vitest`) & linter/formatter
+- [ ] Implement structured logger (`src/core/logger.ts`)
+- [ ] Implement environment & config validation (`src/core/config.ts`)
+- [ ] Implement SQLite connection & migration runner (`src/db/connection.ts`, `src/db/migrator.ts`)
+- [ ] Bootstrap CLI entrypoint (`src/cli/index.ts`)
+- [ ] Verify Phase 1 gate (build, tests, CLI starts, DB initializes, config & logs work)
+
+## Phase 2 — Data models and persistence
+- [ ] Typed schemas & repositories (projects, tasks, runs, sessions, events, tool_calls, approvals, checkpoints, workspaces, artifacts, verification)
+- [ ] Transactions, migrations, and integrity tests
+
+## Phase 3 — Task management and lifecycle
+- [ ] Task intake, CRUD, types, priorities, status transitions, dependencies, parent/subtasks, criteria, history
+
+## Phase 4 — Project registry and context engine
+- [ ] Register projects, path validation, repo analysis, targeted context retrieval, budget & provenance
+
+## Phase 5 — Agent adapter and execution
+- [ ] Stable adapter contract, OpenCode integration research & adapter, session tracking, cancellation, integration tests
+
+## Phase 6 — Tool registry and execution
+- [ ] Schemas, registration, discovery, input validation, permissions, execution, initial fs/git/terminal/test tools
+
+## Phase 7 — Permissions, safety and isolation
+- [ ] Policy engine, approval flow, workspace/path boundaries, command/process control, secret handling, audit events
+
+## Phase 8 — Verification and feedback
+- [ ] Profiles, checks, parsing, acceptance criteria, evidence, failure classification, bounded retries
+
+## Phase 9 — Orchestration and autonomous loop
+- [ ] Run lifecycle, context, workflow coordination, agent/tool execution, retry, checkpoint, resume, recovery
+
+## Phases 10–17 (Post-Release A)
+- [ ] Phase 10 — Workflow and skills
+- [ ] Phase 11 — Git/workspaces and recovery
+- [ ] Phase 12 — Research and external integrations
+- [ ] Phase 13 — Memory and knowledge
+- [ ] Phase 14 — Observability and evaluation
+- [ ] Phase 15 — CLI and usability
+- [ ] Phase 16 — Optional UI
+- [ ] Phase 17 — Hardening
