@@ -38,10 +38,13 @@
 - [x] Phase 4 tests (`test/phase4.test.ts`)
 
 ## Phase 5 — Agent adapter and execution
-- [-] Stable adapter contract, OpenCode integration research & adapter, session tracking, cancellation, integration tests
+- [x] Stable `AgentAdapter` contract (`src/adapters/types.ts`)
+- [x] `OpenCodeAdapter` with runtime detection, bounded execution & cancellation (`src/adapters/opencode-adapter.ts`)
+- [x] `MockAgentAdapter` for deterministic offline testing (`src/adapters/mock-adapter.ts`)
+- [x] Phase 5 tests (`test/phase5.test.ts`)
 
 ## Phase 6 — Tool registry and execution
-- [ ] Schemas, registration, discovery, input validation, permissions, execution, initial fs/git/terminal/test tools
+- [-] Schemas, registration, discovery, input validation, permissions, execution, initial fs/git/terminal/test tools
 
 ## Phase 7 — Permissions, safety and isolation
 - [ ] Policy engine, approval flow, workspace/path boundaries, command/process control, secret handling, audit events
