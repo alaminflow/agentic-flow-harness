@@ -67,4 +67,4 @@
 - [x] Phase 14 — Observability and evaluation (`src/core/metrics.ts`, `test/phase14.test.ts`)
 - [x] Phase 15 — CLI and usability (`src/cli/index.ts`, `test/phase15.test.ts`)
 - [x] Phase 16 — Optional UI (`src/ui/server.ts`, `test/phase16.test.ts`)
-- [-] Phase 17 — Hardening
+- [x] Phase 17 — Hardening (`test/phase17.test.ts` — failure injection, retry exhaustion, SQLite backup/restore)
