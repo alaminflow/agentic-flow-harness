@@ -49,10 +49,12 @@
 - [x] Phase 6 tests (`test/phase6.test.ts`)
 
 ## Phase 7 — Permissions, safety and isolation
-- [-] Policy engine, approval flow, workspace/path boundaries, command/process control, secret handling, audit events
+- [x] `PolicyEngine` with `allow` / `require_approval` / `deny` rules & SQLite `approvals` persistence (`src/policy/policy-engine.ts`)
+- [x] `ToolRegistry` policy enforcement integration (`src/tools/registry.ts`)
+- [x] Phase 7 security & threat tests (`test/phase7.test.ts`)
 
 ## Phase 8 — Verification and feedback
-- [ ] Profiles, checks, parsing, acceptance criteria, evidence, failure classification, bounded retries
+- [-] Profiles, checks, parsing, acceptance criteria, evidence, failure classification, bounded retries
 
 ## Phase 9 — Orchestration and autonomous loop
 - [ ] Run lifecycle, context, workflow coordination, agent/tool execution, retry, checkpoint, resume, recovery

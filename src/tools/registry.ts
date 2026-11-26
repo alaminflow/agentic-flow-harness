@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import type { PolicyEngine } from '../policy/policy-engine.js';
 import type { ToolContext, ToolDefinition, ToolResult } from './types.js';
 
 export class ToolValidationError extends Error {
@@ -12,7 +13,10 @@ export class ToolValidationError extends Error {
 export class ToolRegistry {
   private readonly tools = new Map<string, ToolDefinition<any, any>>();
 
-  constructor(private readonly db?: DatabaseSync) {}
+  constructor(
+    private readonly db?: DatabaseSync,
+    private readonly policyEngine?: PolicyEngine
+  ) {}
 
   register<TInput, TOutput>(tool: ToolDefinition<TInput, TOutput>): void {
     if (this.tools.has(tool.name)) {
@@ -57,6 +61,31 @@ export class ToolRegistry {
         error: err instanceof Error ? err.message : String(err),
         durationMs: Date.now() - start,
       };
+    }
+
+    if (this.policyEngine) {
+      const evaluation = this.policyEngine.evaluate(
+        tool.name,
+        tool.riskLevel,
+        validatedInput
+      );
+      if (evaluation.decision === 'deny') {
+        return {
+          success: false,
+          error: `Policy denied: ${evaluation.reason}`,
+          durationMs: Date.now() - start,
+        };
+      }
+      if (
+        evaluation.decision === 'require_approval' &&
+        (!ctx.approvalId || !this.policyEngine.isApproved(ctx.approvalId))
+      ) {
+        return {
+          success: false,
+          error: `Approval required: ${evaluation.reason}`,
+          durationMs: Date.now() - start,
+        };
+      }
     }
 
     const callId = crypto.randomUUID();

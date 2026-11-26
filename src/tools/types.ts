@@ -4,6 +4,7 @@ export interface ToolContext {
   workingDirectory: string;
   runId?: string;
   timeoutMs?: number;
+  approvalId?: string;
 }
 
 export interface ToolResult<T = unknown> {
