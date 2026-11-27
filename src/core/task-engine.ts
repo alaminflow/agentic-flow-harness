@@ -48,6 +48,19 @@ export class TaskEngine {
     return this.repos.tasks.listByProject(projectId, status);
   }
 
+  /** Returns the highest-priority pending/planned task whose dependencies are all completed. */
+  getNextReadyTask(projectId: string): TaskRecord | undefined {
+    const candidates = this.db
+      .prepare(
+        `SELECT * FROM tasks
+         WHERE project_id = ? AND status IN ('pending', 'planned')
+         ORDER BY priority DESC, created_at ASC`
+      )
+      .all(projectId) as unknown as TaskRecord[];
+
+    return candidates.find((t) => this.areDependenciesSatisfied(t.id));
+  }
+
   transitionStatus(taskId: string, nextStatus: TaskStatus, reason?: string): TaskRecord {
     return withTransaction(this.db, () => {
       const task = this.repos.tasks.findById(taskId);

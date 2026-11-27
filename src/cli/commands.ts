@@ -336,11 +336,21 @@ export async function handleRunOrQuick(ctx: CliContext, isQuick: boolean): Promi
     taskId = task.id;
   } else {
     const rawId = ctx.args.positionals[1];
-    if (!rawId) {
-      process.stderr.write('Usage: afh run <taskId> [--adapter opencode|claude|agy|mock]\n');
-      return 2;
+    if (rawId) {
+      taskId = findTaskByIdOrPrefix(ctx.db, rawId).id;
+    } else {
+      const proj = resolveProject(ctx.db, ctx.cwd, getStringFlag(ctx.args.flags, 'project'));
+      const next = new TaskEngine(ctx.db).getNextReadyTask(proj.id);
+      if (!next) {
+        if (ctx.json) outJson({ message: 'No ready tasks in queue.' });
+        else process.stdout.write('No ready tasks in queue (all completed or blocked by dependencies).\n');
+        return 0;
+      }
+      if (!ctx.json) {
+        process.stdout.write(`Auto-selected next ready task: ${next.id.slice(0, 8)} (${next.title})\n`);
+      }
+      taskId = next.id;
     }
-    taskId = findTaskByIdOrPrefix(ctx.db, rawId).id;
   }
 
   const controller = new AbortController();
@@ -468,7 +478,10 @@ export async function handleWorkspaceOp(
 
   if (op === 'land') {
     const force = getBoolFlag(ctx.args.flags, 'force');
-    const res = await wsMgr.landWorktree(ws.id, proj.root_path, { force });
+    const commit = getBoolFlag(ctx.args.flags, 'commit');
+    const task = createRepositories(ctx.db).tasks.findById(run.task_id);
+    const commitMessage = commit ? `feat(afh): ${task?.title ?? run.id.slice(0, 8)}` : undefined;
+    const res = await wsMgr.landWorktree(ws.id, proj.root_path, { force, commitMessage });
     if (ctx.json) outJson(res);
     else process.stdout.write(`${res.message}\n`);
     return 0;
@@ -744,4 +757,93 @@ export async function handleMcp(ctx: CliContext): Promise<number> {
 
   process.stderr.write(`Unknown mcp subcommand: ${sub}\n`);
   return 2;
+}
+
+export async function handleNext(ctx: CliContext): Promise<number> {
+  const proj = resolveProject(ctx.db, ctx.cwd, getStringFlag(ctx.args.flags, 'project'));
+  const next = new TaskEngine(ctx.db).getNextReadyTask(proj.id);
+  if (!next) {
+    if (ctx.json) outJson(null);
+    else process.stdout.write('No ready tasks in queue.\n');
+    return 0;
+  }
+  if (ctx.json) outJson(next);
+  else process.stdout.write(`${next.id.slice(0, 8)}  [${next.status}]  (${next.type})  ${next.title}\n`);
+  return 0;
+}
+
+export async function handleAuto(ctx: CliContext): Promise<number> {
+  const proj = resolveProject(ctx.db, ctx.cwd, getStringFlag(ctx.args.flags, 'project'));
+  const adapterName = getStringFlag(ctx.args.flags, 'adapter') ?? ctx.config.defaultAdapter;
+  const model = getStringFlag(ctx.args.flags, 'model') ?? ctx.config.defaultModel;
+  const workspaceMode = getWorkspaceModeFlag(ctx);
+  const autoLand = getBoolFlag(ctx.args.flags, 'land');
+  const autoCommit = getBoolFlag(ctx.args.flags, 'commit');
+  const limitRaw = getStringFlag(ctx.args.flags, 'limit');
+  const limit = limitRaw ? Math.max(1, Number(limitRaw)) : 50;
+
+  const adapter = new AdapterRegistry().get(adapterName);
+  const taskEngine = new TaskEngine(ctx.db);
+  const orchestrator = new Orchestrator(ctx.db);
+  const wsMgr = new WorkspaceManager(ctx.db);
+
+  const results: Array<{ taskId: string; title: string; runId: string; status: string; landed?: boolean }> = [];
+  let stopReason = 'queue_empty';
+
+  for (let i = 0; i < limit; i++) {
+    const next = taskEngine.getNextReadyTask(proj.id);
+    if (!next) {
+      stopReason = 'queue_empty';
+      break;
+    }
+
+    if (!ctx.json) {
+      process.stdout.write(`\n=== [${i + 1}] Running ${next.id.slice(0, 8)}: ${next.title} ===\n`);
+    }
+
+    const res = await orchestrator.runTask({
+      taskId: next.id,
+      adapter,
+      model,
+      workspaceMode,
+      homeDir: ctx.config.homeDir,
+      onOutput: ctx.json ? undefined : (chunk) => process.stdout.write(chunk),
+    });
+
+    let landed = false;
+    if (res.status === 'completed' && autoLand && res.workspaceId) {
+      const commitMessage = autoCommit ? `feat(afh): ${next.title}` : undefined;
+      const landRes = await wsMgr.landWorktree(res.workspaceId, proj.root_path, {
+        commitMessage,
+      });
+      landed = landRes.applied;
+      if (!ctx.json) {
+        process.stdout.write(`Landed: ${landRes.message}\n`);
+      }
+    }
+
+    results.push({
+      taskId: next.id,
+      title: next.title,
+      runId: res.runId,
+      status: res.status,
+      ...(autoLand ? { landed } : {}),
+    });
+
+    if (res.status !== 'completed') {
+      stopReason = `task_failed:${next.id.slice(0, 8)}`;
+      break;
+    }
+    if (i + 1 === limit) {
+      stopReason = 'limit_reached';
+    }
+  }
+
+  if (ctx.json) {
+    outJson({ processed: results.length, stopReason, results });
+  } else {
+    process.stdout.write(`\nAuto queue finished (${results.length} task(s), reason: ${stopReason}).\n`);
+  }
+
+  return stopReason.startsWith('task_failed:') ? 1 : 0;
 }

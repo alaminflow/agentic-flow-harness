@@ -143,7 +143,7 @@ export class WorkspaceManager {
   async landWorktree(
     workspaceId: string,
     repoPath: string,
-    options: { cleanup?: boolean; force?: boolean } = {}
+    options: { cleanup?: boolean; force?: boolean; commitMessage?: string } = {}
   ): Promise<LandResult> {
     const ws = this.getById(workspaceId);
     if (!ws) throw new WorkspaceError(`Workspace "${workspaceId}" not found.`);
@@ -181,6 +181,10 @@ export class WorkspaceManager {
       if (applyRes.status !== 0) {
         throw new WorkspaceError(`Failed to apply worktree patch: ${applyRes.stderr}`);
       }
+      if (options.commitMessage) {
+        await execFileAsync('git', ['add', '-A'], { cwd: repoPath });
+        await execFileAsync('git', ['commit', '-m', options.commitMessage], { cwd: repoPath });
+      }
     }
 
     if (options.cleanup !== false) {
@@ -190,7 +194,9 @@ export class WorkspaceManager {
     return {
       applied: true,
       filesApplied: totalFiles,
-      message: `Applied ${totalFiles} file(s) from worktree to "${repoPath}".`,
+      message: options.commitMessage
+        ? `Applied and committed ${totalFiles} file(s) from worktree to "${repoPath}".`
+        : `Applied ${totalFiles} file(s) from worktree to "${repoPath}".`,
     };
   }
 

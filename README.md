@@ -168,7 +168,9 @@ afh ui                   # Open local web dashboard at http://127.0.0.1:4310
 | `afh task list [--project <name>] [--status <s>]` | List tasks |
 | `afh task show <id> \| cancel <id> \| depend <id> <depId>` | Inspect, cancel, or link task dependencies |
 | `afh plan <taskId>` | Gather context, resolve checks, transition task to `planned` |
-| `afh run <taskId> [--adapter agy\|opencode\|claude\|mock] [--model <m>] [--workflow <w>] [--worktree\|--in-place]` | Execute task through `Orchestrator` |
+| `afh next` | Show the next ready task (all dependencies completed) |
+| `afh run [taskId] [--adapter agy\|opencode\|claude\|mock] [--model <m>] [--workflow <w>] [--worktree\|--in-place]` | Execute task (omit `taskId` to auto-run next ready task) |
+| `afh auto [--limit N] [--land] [--commit]` | Run all ready tasks sequentially until queue is empty or a task fails |
 | `afh quick "<prompt>" [options]` | Create and run a task in one command |
 | `afh resume <runId> [--adapter ...]` | Resume a failed or interrupted run from its last checkpoint/worktree |
 | `afh stop <runId>` | Cancel an active run |

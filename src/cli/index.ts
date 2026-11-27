@@ -9,11 +9,13 @@ import { runMigrations } from '../db/migrator.js';
 import { getBoolFlag, parseArgs } from './args.js';
 import {
   handleApprove,
+  handleAuto,
   handleInit,
   handleIntake,
   handleLogs,
   handleMcp,
   handleMemory,
+  handleNext,
   handlePlan,
   handleProject,
   handleReport,
@@ -45,7 +47,9 @@ Tasks & Execution:
   intake <spec-file> [--dry-run]       Decompose an approved spec/plan into tasks & dependencies
   task create|list|show|cancel|depend  Manage bounded tasks & dependencies
   plan <taskId>                        Analyze context & plan verification checks
-  run <taskId> [options]               Run task (--adapter opencode|claude|agy|mock, --worktree|--in-place)
+  next                                 Show the next ready task (dependencies satisfied)
+  run [taskId] [options]               Run task (omit taskId to auto-run next ready task)
+  auto [--limit N] [--land] [--commit] Run all ready tasks in sequence until done or failure
   quick "<prompt>" [options]           Create and run a bounded task in one command
   resume <runId>                       Resume an interrupted or failed run
   stop <runId>                         Stop an active run
@@ -152,8 +156,12 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<nu
         return await handleTask(ctx);
       case 'plan':
         return await handlePlan(ctx);
+      case 'next':
+        return await handleNext(ctx);
       case 'run':
         return await handleRunOrQuick(ctx, false);
+      case 'auto':
+        return await handleAuto(ctx);
       case 'quick':
         return await handleRunOrQuick(ctx, true);
       case 'resume':
