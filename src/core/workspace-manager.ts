@@ -20,18 +20,11 @@ export interface LandResult {
   message: string;
 }
 
-const EXCLUDE_PATHSPECS = [
-  ':(exclude,glob)node_modules/**',
-  ':(exclude,glob)**/node_modules/**',
-  ':(exclude,glob)dist/**',
-  ':(exclude,glob)**/dist/**',
-  ':(exclude,glob).next/**',
-  ':(exclude,glob)**/.next/**',
-  ':(exclude,glob).turbo/**',
-  ':(exclude,glob)**/.turbo/**',
-  ':(exclude,glob).afh/**',
-  ':(exclude,glob)**/.afh/**',
-];
+const IGNORED_SEGMENT_RE = /(^|\/)(node_modules|dist|\.next|\.turbo|\.afh)(\/|$)/;
+
+function isExcludedPath(relPath: string): boolean {
+  return IGNORED_SEGMENT_RE.test(relPath);
+}
 
 export class WorkspaceError extends Error {
   constructor(message: string) {
@@ -66,7 +59,6 @@ export class WorkspaceManager {
       .get(runId) as unknown as WorkspaceRecord | undefined;
     if (direct) return direct;
 
-    // Fallback: if a task retried across multiple runs, find the active workspace for any sibling run of the same task
     return this.db
       .prepare(
         `SELECT w.* FROM workspaces w
@@ -124,8 +116,8 @@ export class WorkspaceManager {
 
     const { stdout } = await execFileAsync(
       'git',
-      ['status', '--porcelain', '--untracked-files=all', '--', '.', ...EXCLUDE_PATHSPECS],
-      { cwd: ws.path }
+      ['status', '--porcelain', '--untracked-files=all'],
+      { cwd: ws.path, maxBuffer: 20 * 1024 * 1024 }
     );
     const modified: string[] = [];
     const untracked: string[] = [];
@@ -133,7 +125,9 @@ export class WorkspaceManager {
     for (const line of stdout.split(/\r?\n/)) {
       if (!line.trim()) continue;
       const code = line.slice(0, 2);
-      const file = line.slice(3).trim();
+      const rawFile = line.slice(3).trim();
+      const file = rawFile.includes(' -> ') ? rawFile.split(' -> ').pop()!.trim() : rawFile;
+      if (!file || isExcludedPath(file)) continue;
       if (code === '??') {
         untracked.push(file);
       } else {
@@ -143,6 +137,15 @@ export class WorkspaceManager {
     return { modified, untracked };
   }
 
+  private async stageChangedFiles(wsPath: string, files: string[], intentOnly: boolean): Promise<void> {
+    if (files.length === 0) return;
+    const flags = intentOnly ? ['add', '-N', '--'] : ['add', '-A', '--'];
+    const CHUNK = 200;
+    for (let i = 0; i < files.length; i += CHUNK) {
+      await execFileAsync('git', [...flags, ...files.slice(i, i + CHUNK)], { cwd: wsPath });
+    }
+  }
+
   async getDiff(workspaceId: string): Promise<string> {
     const ws = this.getById(workspaceId);
     if (!ws) throw new WorkspaceError(`Workspace "${workspaceId}" not found.`);
@@ -150,9 +153,12 @@ export class WorkspaceManager {
       return '';
     }
 
-    // Stage intent-to-add so newly created files appear in diff without altering commit history
-    await execFileAsync('git', ['add', '-N', '--', '.', ...EXCLUDE_PATHSPECS], { cwd: ws.path });
-    const { stdout } = await execFileAsync('git', ['diff', 'HEAD', '--', '.', ...EXCLUDE_PATHSPECS], {
+    const changed = await this.getChangedFiles(workspaceId);
+    const allFiles = [...changed.modified, ...changed.untracked];
+    if (allFiles.length === 0) return '';
+
+    await this.stageChangedFiles(ws.path, changed.untracked, true);
+    const { stdout } = await execFileAsync('git', ['diff', 'HEAD', '--', ...allFiles], {
       cwd: ws.path,
       maxBuffer: 50 * 1024 * 1024,
     });
@@ -178,7 +184,8 @@ export class WorkspaceManager {
     }
 
     const changed = await this.getChangedFiles(workspaceId);
-    const totalFiles = changed.modified.length + changed.untracked.length;
+    const allFiles = [...changed.modified, ...changed.untracked];
+    const totalFiles = allFiles.length;
     if (totalFiles === 0) {
       if (options.cleanup !== false) {
         await this.cleanupWorktree(workspaceId, repoPath);
@@ -187,7 +194,8 @@ export class WorkspaceManager {
     }
 
     await execFileAsync('git', ['reset', '-q', 'HEAD'], { cwd: ws.path }).catch(() => {});
-    await execFileAsync('git', ['add', '-A', '--', '.', ...EXCLUDE_PATHSPECS], { cwd: ws.path });
+    await this.stageChangedFiles(ws.path, allFiles, false);
+
     const { stdout: patch } = await execFileAsync('git', ['diff', '--cached', '--binary', 'HEAD'], {
       cwd: ws.path,
       maxBuffer: 50 * 1024 * 1024,
