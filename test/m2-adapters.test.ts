@@ -30,6 +30,10 @@ describe('Milestone 2: Runtime Adapters & Session Persistence', () => {
       agy.buildArgs({ sessionId: 's3', prompt: 'fix bug', workingDirectory: '/tmp', model: 'gemini-pro', externalSessionId: 'conv-3' }),
       ['-p', 'fix bug', '--output-format', 'json', '--mode', 'accept-edits', '--model', 'gemini-pro', '--conversation', 'conv-3']
     );
+    assert.deepEqual(
+      agy.buildArgs({ sessionId: 's4', prompt: 'fix bug', workingDirectory: '/tmp', isolatedWorkspace: true }),
+      ['-p', 'fix bug', '--output-format', 'json', '--dangerously-skip-permissions']
+    );
   });
 
   it('parses JSON output and external session IDs using executable shim scripts', async () => {
@@ -73,6 +77,25 @@ echo '{"result":"Claude done","session_id":"ses_cl_456","is_error":false}'
       assert.equal(res2.success, true);
       assert.equal(res2.externalSessionId, 'ses_cl_456');
       assert.equal(res2.output, 'Claude done');
+
+      const agyShim = path.join(tmpDir, 'agy-shim.sh');
+      fs.writeFileSync(
+        agyShim,
+        `#!/bin/sh
+echo 'jetski: permission warning'
+echo '{"conversation_id":"conv_agy_789","status":"SUCCESS","response":"","denied_actions":[{"action":"command","display_name":"Bash"}]}'
+`,
+        { mode: 0o755 }
+      );
+      const agy = new AntigravityAdapter(agyShim);
+      const res3 = await agy.executeTask({
+        sessionId: 's3',
+        prompt: 'test',
+        workingDirectory: tmpDir,
+      });
+      assert.equal(res3.success, false);
+      assert.equal(res3.externalSessionId, 'conv_agy_789');
+      assert.ok(res3.errorOutput.includes('denied tool action'));
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

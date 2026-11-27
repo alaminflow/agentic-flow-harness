@@ -9,29 +9,59 @@ import type {
   RuntimeCapabilities,
 } from './types.js';
 
-function parseAgyJsonOutput(raw: string): { text: string; externalSessionId?: string } {
-  const trimmed = raw.trim();
-  if (!trimmed.startsWith('{')) {
-    return { text: raw };
+interface ParsedAgyOutput {
+  text: string;
+  externalSessionId?: string;
+  deniedActions?: string[];
+  failedStatus?: string;
+}
+
+function parseAgyJsonOutput(raw: string): ParsedAgyOutput {
+  const lines = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!;
+    if (!line.startsWith('{')) continue;
+    try {
+      const obj = JSON.parse(line) as Record<string, unknown>;
+      const text =
+        typeof obj.response === 'string'
+          ? obj.response
+          : typeof obj.result === 'string'
+            ? obj.result
+            : raw;
+      const externalSessionId =
+        typeof obj.conversation_id === 'string'
+          ? obj.conversation_id
+          : typeof obj.conversationId === 'string'
+            ? obj.conversationId
+            : typeof obj.session_id === 'string'
+              ? obj.session_id
+              : typeof obj.sessionId === 'string'
+                ? obj.sessionId
+                : undefined;
+
+      const deniedActions = Array.isArray(obj.denied_actions)
+        ? obj.denied_actions.map((a) =>
+            typeof a === 'object' && a !== null
+              ? `${(a as Record<string, unknown>).action ?? 'tool'}(${(a as Record<string, unknown>).display_name ?? ''})`
+              : String(a)
+          )
+        : undefined;
+
+      const failedStatus =
+        typeof obj.status === 'string' && obj.status !== 'SUCCESS' ? obj.status : undefined;
+
+      return { text, externalSessionId, deniedActions, failedStatus };
+    } catch {
+      // Try earlier line
+    }
   }
-  try {
-    const obj = JSON.parse(trimmed) as Record<string, unknown>;
-    const text =
-      typeof obj.response === 'string'
-        ? obj.response
-        : typeof obj.result === 'string'
-          ? obj.result
-          : raw;
-    const externalSessionId =
-      typeof obj.conversationId === 'string'
-        ? obj.conversationId
-        : typeof obj.sessionId === 'string'
-          ? obj.sessionId
-          : undefined;
-    return { text, externalSessionId };
-  } catch {
-    return { text: raw };
-  }
+
+  return { text: raw };
 }
 
 export class AntigravityAdapter implements AgentAdapter {
@@ -61,7 +91,12 @@ export class AntigravityAdapter implements AgentAdapter {
   }
 
   buildArgs(request: AgentExecutionRequest): string[] {
-    const args = ['-p', request.prompt, '--output-format', 'json', '--mode', 'accept-edits'];
+    const args = ['-p', request.prompt, '--output-format', 'json'];
+    if (request.isolatedWorkspace) {
+      args.push('--dangerously-skip-permissions');
+    } else {
+      args.push('--mode', 'accept-edits');
+    }
     if (request.model) {
       args.push('--model', request.model);
     }
@@ -84,12 +119,20 @@ export class AntigravityAdapter implements AgentAdapter {
     });
 
     const parsed = parseAgyJsonOutput(res.stdout);
+    const hasDenied = Boolean(parsed.deniedActions && parsed.deniedActions.length > 0);
+    const deniedMsg = hasDenied
+      ? `Antigravity denied tool action(s): ${parsed.deniedActions!.join(', ')}`
+      : '';
+
+    const errorOutput = [res.stderr.trim(), deniedMsg].filter(Boolean).join('\n');
+    const success = !res.cancelled && res.exitCode === 0 && !hasDenied && !parsed.failedStatus;
+
     return {
       sessionId: request.sessionId,
       ...(parsed.externalSessionId ? { externalSessionId: parsed.externalSessionId } : {}),
-      success: !res.cancelled && res.exitCode === 0,
+      success,
       output: parsed.text,
-      errorOutput: res.stderr,
+      errorOutput,
       exitCode: res.exitCode,
       cancelled: res.cancelled,
       durationMs: res.durationMs,

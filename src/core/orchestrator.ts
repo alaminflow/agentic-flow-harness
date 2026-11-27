@@ -281,6 +281,7 @@ export class Orchestrator {
         workingDirectory: workingDir,
         model: options.model ?? cfg.defaultModel,
         externalSessionId,
+        isolatedWorkspace: Boolean(workspaceId),
         timeoutMs: options.timeoutMs ?? cfg.defaultTimeoutMs,
         signal: options.signal,
         onOutput: options.onOutput,

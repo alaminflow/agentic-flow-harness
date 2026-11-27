@@ -20,6 +20,7 @@ export interface AgentExecutionRequest {
   workingDirectory: string;
   model?: string;
   externalSessionId?: string;
+  isolatedWorkspace?: boolean;
   timeoutMs?: number;
   signal?: AbortSignal;
   onOutput?: (chunk: string) => void;
