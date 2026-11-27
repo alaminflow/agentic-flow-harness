@@ -323,6 +323,9 @@ export class Orchestrator {
       if (!execResult.success) {
         lastFeedback = execResult.errorOutput || execResult.output || 'Agent execution failed.';
         this.repos.runs.updateStatus(run.id, 'failed', lastFeedback);
+        if (execResult.quotaExceeded) {
+          break;
+        }
         continue;
       }
 
@@ -375,6 +378,10 @@ export class Orchestrator {
       this.taskEngine.transitionStatus(task.id, 'failed', failSummary);
     }
     const changedFiles = workspaceId ? await this.collectChangedList(wsMgr, workspaceId) : [];
+    if (workspaceId && changedFiles.length === 0) {
+      await wsMgr.cleanupWorktree(workspaceId, project.root_path).catch(() => {});
+      workspaceId = undefined;
+    }
     const report = this.writeReport(homeDir, project, task, lastRunId, options.adapter.name, maxAttempts, 'failed', failSummary, workspaceId, wsMgr, lastChecks, lastOutput, changedFiles);
 
     return {

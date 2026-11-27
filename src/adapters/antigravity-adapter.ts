@@ -125,8 +125,12 @@ export class AntigravityAdapter implements AgentAdapter {
       : '';
 
     const errorOutput = [res.stderr.trim(), deniedMsg].filter(Boolean).join('\n');
+    const quotaExceeded =
+      /RESOURCE_EXHAUSTED|quota reached|status"?:\s*"?RESOURCE_EXHAUSTED/i.test(
+        `${res.stdout}\n${res.stderr}`
+      );
     const success =
-      !res.cancelled && !res.timedOut && res.exitCode === 0 && !hasDenied && !parsed.failedStatus;
+      !res.cancelled && !res.timedOut && !quotaExceeded && res.exitCode === 0 && !hasDenied && !parsed.failedStatus;
 
     return {
       sessionId: request.sessionId,
@@ -136,6 +140,7 @@ export class AntigravityAdapter implements AgentAdapter {
       errorOutput,
       exitCode: res.exitCode,
       cancelled: res.cancelled,
+      ...(quotaExceeded ? { quotaExceeded: true } : {}),
       durationMs: res.durationMs,
     };
   }

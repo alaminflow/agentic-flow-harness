@@ -430,17 +430,22 @@ export async function handleVerify(ctx: CliContext): Promise<number> {
     return 2;
   }
 
-  const task = new TaskEngine(ctx.db).createTask({
+  const engine = new TaskEngine(ctx.db);
+  const task = engine.createTask({
     projectId: proj.id,
     title: 'Standalone verification',
     description: 'afh verify',
     type: 'test',
   });
-  const run = createRepositories(ctx.db).runs.create(task.id, 'verifier');
+  engine.transitionStatus(task.id, 'running', 'afh verify');
+  const repos = createRepositories(ctx.db);
+  const run = repos.runs.create(task.id, 'verifier');
   const res = await new Verifier(ctx.db).runProfile(task.id, run.id, proj.root_path, {
     name: 'cli-verify',
     checks,
   });
+  repos.runs.updateStatus(run.id, res.passed ? 'completed' : 'failed', res.passed ? undefined : res.feedback);
+  engine.transitionStatus(task.id, res.passed ? 'completed' : 'failed', res.feedback);
 
   if (ctx.json) outJson(res);
   else process.stdout.write(`${res.feedback}\n`);

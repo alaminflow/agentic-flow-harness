@@ -109,6 +109,23 @@ echo '{"conversation_id":"conv_agy_789","status":"SUCCESS","response":"","denied
       assert.equal(resTimeout.success, false);
       assert.equal(resTimeout.cancelled, false);
       assert.ok(resTimeout.errorOutput.includes('timed out'));
+
+      const quotaShim = path.join(tmpDir, 'quota-shim.sh');
+      fs.writeFileSync(
+        quotaShim,
+        `#!/bin/sh
+echo 'AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429)","status":"RESOURCE_EXHAUSTED"}'
+`,
+        { mode: 0o755 }
+      );
+      const quotaAgy = new AntigravityAdapter(quotaShim);
+      const resQuota = await quotaAgy.executeTask({
+        sessionId: 's5',
+        prompt: 'quota',
+        workingDirectory: tmpDir,
+      });
+      assert.equal(resQuota.success, false);
+      assert.equal(resQuota.quotaExceeded, true);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

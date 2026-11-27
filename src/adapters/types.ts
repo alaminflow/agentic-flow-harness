@@ -34,6 +34,7 @@ export interface AgentExecutionResult {
   errorOutput: string;
   exitCode: number | null;
   cancelled: boolean;
+  quotaExceeded?: boolean;
   durationMs: number;
 }
 
