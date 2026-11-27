@@ -20,6 +20,19 @@ export interface LandResult {
   message: string;
 }
 
+const EXCLUDE_PATHSPECS = [
+  ':!node_modules',
+  ':!**/node_modules',
+  ':!dist',
+  ':!**/dist',
+  ':!.next',
+  ':!**/.next',
+  ':!.turbo',
+  ':!**/.turbo',
+  ':!.afh',
+  ':!**/.afh',
+];
+
 export class WorkspaceError extends Error {
   constructor(message: string) {
     super(message);
@@ -134,8 +147,11 @@ export class WorkspaceManager {
     }
 
     // Stage intent-to-add so newly created files appear in diff without altering commit history
-    await execFileAsync('git', ['add', '-N', '.'], { cwd: ws.path });
-    const { stdout } = await execFileAsync('git', ['diff', 'HEAD'], { cwd: ws.path });
+    await execFileAsync('git', ['add', '-N', '--', '.', ...EXCLUDE_PATHSPECS], { cwd: ws.path });
+    const { stdout } = await execFileAsync('git', ['diff', 'HEAD', '--', '.', ...EXCLUDE_PATHSPECS], {
+      cwd: ws.path,
+      maxBuffer: 50 * 1024 * 1024,
+    });
     return stdout;
   }
 
@@ -166,10 +182,11 @@ export class WorkspaceManager {
       return { applied: false, filesApplied: 0, message: 'No changes in worktree to land.' };
     }
 
-    await execFileAsync('git', ['add', '-A'], { cwd: ws.path });
+    await execFileAsync('git', ['reset', '-q', 'HEAD'], { cwd: ws.path }).catch(() => {});
+    await execFileAsync('git', ['add', '-A', '--', '.', ...EXCLUDE_PATHSPECS], { cwd: ws.path });
     const { stdout: patch } = await execFileAsync('git', ['diff', '--cached', '--binary', 'HEAD'], {
       cwd: ws.path,
-      maxBuffer: 10 * 1024 * 1024,
+      maxBuffer: 50 * 1024 * 1024,
     });
 
     if (patch.trim().length > 0) {
