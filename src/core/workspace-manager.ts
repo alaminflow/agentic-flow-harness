@@ -21,16 +21,16 @@ export interface LandResult {
 }
 
 const EXCLUDE_PATHSPECS = [
-  ':!node_modules',
-  ':!**/node_modules',
-  ':!dist',
-  ':!**/dist',
-  ':!.next',
-  ':!**/.next',
-  ':!.turbo',
-  ':!**/.turbo',
-  ':!.afh',
-  ':!**/.afh',
+  ':(exclude,glob)node_modules/**',
+  ':(exclude,glob)**/node_modules/**',
+  ':(exclude,glob)dist/**',
+  ':(exclude,glob)**/dist/**',
+  ':(exclude,glob).next/**',
+  ':(exclude,glob)**/.next/**',
+  ':(exclude,glob).turbo/**',
+  ':(exclude,glob)**/.turbo/**',
+  ':(exclude,glob).afh/**',
+  ':(exclude,glob)**/.afh/**',
 ];
 
 export class WorkspaceError extends Error {
@@ -122,7 +122,11 @@ export class WorkspaceManager {
       return { modified: [], untracked: [] };
     }
 
-    const { stdout } = await execFileAsync('git', ['status', '--porcelain'], { cwd: ws.path });
+    const { stdout } = await execFileAsync(
+      'git',
+      ['status', '--porcelain', '--untracked-files=all', '--', '.', ...EXCLUDE_PATHSPECS],
+      { cwd: ws.path }
+    );
     const modified: string[] = [];
     const untracked: string[] = [];
 

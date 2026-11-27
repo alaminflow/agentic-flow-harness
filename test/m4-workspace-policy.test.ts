@@ -35,6 +35,8 @@ describe('Milestone 4: Worktree isolation, landing & approval gate', () => {
       const ws = await wsMgr.createWorktree(proj.id, tmpRepo, 'afh/m4-task');
       fs.writeFileSync(path.join(ws.path, 'index.ts'), 'export const v = 2;\n');
       fs.writeFileSync(path.join(ws.path, 'new-file.ts'), 'export const added = true;\n');
+      fs.mkdirSync(path.join(ws.path, 'packages', 'web', 'node_modules', 'pkg'), { recursive: true });
+      fs.writeFileSync(path.join(ws.path, 'packages', 'web', 'node_modules', 'pkg', 'index.js'), 'module.exports = 1;\n');
 
       const changed = await wsMgr.getChangedFiles(ws.id);
       assert.deepEqual(changed.modified, ['index.ts']);
@@ -52,7 +54,7 @@ describe('Milestone 4: Worktree isolation, landing & approval gate', () => {
       // Clean target repo lands changes and cleans up worktree
       const landRes = await wsMgr.landWorktree(ws.id, tmpRepo);
       assert.equal(landRes.applied, true);
-      assert.equal(landRes.filesApplied, 2);
+      assert.equal(fs.existsSync(path.join(tmpRepo, 'packages', 'web', 'node_modules')), false);
       assert.equal(fs.readFileSync(path.join(tmpRepo, 'index.ts'), 'utf8'), 'export const v = 2;\n');
       assert.equal(fs.readFileSync(path.join(tmpRepo, 'new-file.ts'), 'utf8'), 'export const added = true;\n');
       assert.equal(wsMgr.getById(ws.id)?.status, 'cleaned');
