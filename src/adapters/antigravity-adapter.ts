@@ -125,7 +125,8 @@ export class AntigravityAdapter implements AgentAdapter {
       : '';
 
     const errorOutput = [res.stderr.trim(), deniedMsg].filter(Boolean).join('\n');
-    const success = !res.cancelled && res.exitCode === 0 && !hasDenied && !parsed.failedStatus;
+    const success =
+      !res.cancelled && !res.timedOut && res.exitCode === 0 && !hasDenied && !parsed.failedStatus;
 
     return {
       sessionId: request.sessionId,

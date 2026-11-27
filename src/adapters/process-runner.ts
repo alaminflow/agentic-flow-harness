@@ -36,6 +36,7 @@ export interface SpawnCliOutput {
   stderr: string;
   exitCode: number | null;
   cancelled: boolean;
+  timedOut: boolean;
   durationMs: number;
 }
 
@@ -46,6 +47,7 @@ export function spawnCliProcess(opts: SpawnCliOptions): Promise<SpawnCliOutput> 
     let stdout = '';
     let stderr = '';
     let cancelled = false;
+    let timedOut = false;
     let settled = false;
 
     const child = spawn(opts.binaryPath, opts.args, {
@@ -65,12 +67,13 @@ export function spawnCliProcess(opts: SpawnCliOptions): Promise<SpawnCliOutput> 
         stderr,
         exitCode,
         cancelled,
+        timedOut,
         durationMs: Date.now() - start,
       });
     };
 
     const timer = setTimeout(() => {
-      cancelled = true;
+      timedOut = true;
       child.kill('SIGTERM');
       stderr += `\nExecution timed out after ${opts.timeoutMs}ms.`;
       finish(null);

@@ -100,7 +100,7 @@ export class OpenCodeAdapter implements AgentAdapter {
     return {
       sessionId: request.sessionId,
       ...(parsed.externalSessionId ? { externalSessionId: parsed.externalSessionId } : {}),
-      success: !res.cancelled && res.exitCode === 0,
+      success: !res.cancelled && !res.timedOut && res.exitCode === 0,
       output: parsed.text,
       errorOutput: res.stderr,
       exitCode: res.exitCode,

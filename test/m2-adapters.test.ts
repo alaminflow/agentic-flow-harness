@@ -96,6 +96,19 @@ echo '{"conversation_id":"conv_agy_789","status":"SUCCESS","response":"","denied
       assert.equal(res3.success, false);
       assert.equal(res3.externalSessionId, 'conv_agy_789');
       assert.ok(res3.errorOutput.includes('denied tool action'));
+
+      const slowShim = path.join(tmpDir, 'slow-shim.sh');
+      fs.writeFileSync(slowShim, '#!/bin/sh\nsleep 2\n', { mode: 0o755 });
+      const slowAgy = new AntigravityAdapter(slowShim);
+      const resTimeout = await slowAgy.executeTask({
+        sessionId: 's4',
+        prompt: 'slow',
+        workingDirectory: tmpDir,
+        timeoutMs: 100,
+      });
+      assert.equal(resTimeout.success, false);
+      assert.equal(resTimeout.cancelled, false);
+      assert.ok(resTimeout.errorOutput.includes('timed out'));
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

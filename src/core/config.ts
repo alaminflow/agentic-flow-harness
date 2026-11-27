@@ -146,7 +146,7 @@ export function loadConfig(
     projectCfg.defaultRetryBudget ?? globalCfg.defaultRetryBudget ?? 2;
 
   const defaultTimeoutMs =
-    projectCfg.defaultTimeoutMs ?? globalCfg.defaultTimeoutMs ?? 300_000;
+    projectCfg.defaultTimeoutMs ?? globalCfg.defaultTimeoutMs ?? 900_000;
 
   const autoAllowCommands = [
     ...(globalCfg.autoAllowCommands ?? []),
