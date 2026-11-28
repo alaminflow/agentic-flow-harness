@@ -565,6 +565,14 @@ export class Orchestrator {
               model: options.model ?? cfg.defaultModel,
               isolatedWorkspace: false,
               readOnly: true,
+              jsonSchema: {
+                type: 'object',
+                properties: {
+                  approved: { type: 'boolean' },
+                  issues: { type: 'array', items: { type: 'string' } },
+                },
+                required: ['approved', 'issues'],
+              },
               timeoutMs: Math.min(options.timeoutMs ?? 300_000, 300_000),
               signal: options.signal,
               env: this.buildSanitizedEnv(options.adapter.name, cfg.extraEnvKeys),
@@ -577,12 +585,24 @@ export class Orchestrator {
             fs.rmSync(pidFile, { force: true });
           }
           const rejectedIdx = revResult.output.indexOf('REVIEW_REJECTED:');
-          const approved = revResult.success && revResult.output.includes('REVIEW_APPROVED') && rejectedIdx === -1;
+          let approved: boolean;
+          let structuredIssues: string[] = [];
+          if (revResult.structuredOutput && typeof revResult.structuredOutput === 'object') {
+            const so = revResult.structuredOutput as { approved?: unknown; issues?: unknown };
+            approved = revResult.success && so.approved === true;
+            if (Array.isArray(so.issues)) {
+              structuredIssues = so.issues.map((x) => String(x));
+            }
+          } else {
+            approved = revResult.success && revResult.output.includes('REVIEW_APPROVED') && rejectedIdx === -1;
+          }
           if (!approved) {
             lastFeedback =
-              rejectedIdx !== -1
-                ? revResult.output.slice(rejectedIdx).trim()
-                : `Review gate failed closed (missing REVIEW_APPROVED): ${revResult.errorOutput || revResult.output || 'no output'}`.slice(0, 1000);
+              structuredIssues.length > 0
+                ? `REVIEW_REJECTED: ${structuredIssues.join('; ')}`
+                : rejectedIdx !== -1
+                  ? revResult.output.slice(rejectedIdx).trim()
+                  : `Review gate failed closed (missing REVIEW_APPROVED): ${revResult.errorOutput || revResult.output || 'no output'}`.slice(0, 1000);
             repairMode = true;
             this.repos.runs.updateStatus(run.id, 'failed', lastFeedback);
             if (attempt < maxAttempts) {

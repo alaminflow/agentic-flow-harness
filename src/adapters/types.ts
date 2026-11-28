@@ -22,6 +22,7 @@ export interface AgentExecutionRequest {
   externalSessionId?: string;
   isolatedWorkspace?: boolean;
   readOnly?: boolean;
+  jsonSchema?: object;
   timeoutMs?: number;
   signal?: AbortSignal;
   onOutput?: (chunk: string) => void;
@@ -48,6 +49,7 @@ export interface AgentExecutionResult {
   quotaExceeded?: boolean;
   durationMs: number;
   usage?: AgentUsage;
+  structuredOutput?: unknown;
 }
 
 export interface AgentAdapter {

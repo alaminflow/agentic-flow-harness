@@ -15,6 +15,9 @@ interface ParsedAgyOutput {
   externalSessionId?: string;
   deniedActions?: string[];
   failedStatus?: string;
+  canceledByStatus?: boolean;
+  errorDetail?: string;
+  structuredOutput?: unknown;
   usage?: AgentUsage;
 }
 
@@ -54,8 +57,16 @@ function parseAgyJsonOutput(raw: string): ParsedAgyOutput {
           )
         : undefined;
 
-      const failedStatus =
-        typeof obj.status === 'string' && obj.status !== 'SUCCESS' ? obj.status : undefined;
+      const statusStr = typeof obj.status === 'string' ? obj.status : undefined;
+      const canceledByStatus = statusStr === 'CANCELED' || statusStr === 'INTERRUPTED';
+      const failedStatus = statusStr && statusStr !== 'SUCCESS' ? statusStr : undefined;
+      const errorDetail =
+        typeof obj.error === 'string'
+          ? obj.error
+          : obj.error && typeof obj.error === 'object'
+            ? JSON.stringify(obj.error)
+            : undefined;
+      const structuredOutput = obj.structured_output !== undefined ? obj.structured_output : undefined;
 
       let usage: AgentUsage | undefined;
       if (obj.usage && typeof obj.usage === 'object') {
@@ -82,7 +93,16 @@ function parseAgyJsonOutput(raw: string): ParsedAgyOutput {
         }
       }
 
-      return { text, externalSessionId, deniedActions, failedStatus, ...(usage ? { usage } : {}) };
+      return {
+        text,
+        externalSessionId,
+        deniedActions,
+        failedStatus,
+        ...(canceledByStatus ? { canceledByStatus: true } : {}),
+        ...(errorDetail ? { errorDetail } : {}),
+        ...(structuredOutput !== undefined ? { structuredOutput } : {}),
+        ...(usage ? { usage } : {}),
+      };
     } catch {
       // Try earlier line
     }
@@ -132,6 +152,12 @@ export class AntigravityAdapter implements AgentAdapter {
     if (request.externalSessionId) {
       args.push('--conversation', request.externalSessionId);
     }
+    if (request.jsonSchema) {
+      args.push('--json-schema', JSON.stringify(request.jsonSchema));
+    }
+    if (request.timeoutMs !== undefined) {
+      args.push('--print-timeout', `${Math.max(1, Math.ceil(request.timeoutMs / 60_000))}m`);
+    }
     return args;
   }
 
@@ -155,13 +181,18 @@ export class AntigravityAdapter implements AgentAdapter {
       ? `Antigravity denied tool action(s): ${parsed.deniedActions!.join(', ')}`
       : '';
 
-    const errorOutput = [res.stderr.trim(), deniedMsg].filter(Boolean).join('\n');
+    const statusError =
+      parsed.failedStatus && !parsed.errorDetail && !res.stderr.trim()
+        ? `Antigravity exited with status ${parsed.failedStatus}`
+        : parsed.errorDetail;
+    const errorOutput = [res.stderr.trim(), deniedMsg, statusError].filter(Boolean).join('\n');
+    const cancelled = res.cancelled || Boolean(parsed.canceledByStatus);
     const quotaExceeded =
       /RESOURCE_EXHAUSTED|quota reached|status"?:\s*"?RESOURCE_EXHAUSTED/i.test(
         `${res.stdout}\n${res.stderr}`
       );
     const success =
-      !res.cancelled && !res.timedOut && !quotaExceeded && res.exitCode === 0 && !hasDenied && !parsed.failedStatus;
+      !cancelled && !res.timedOut && !quotaExceeded && res.exitCode === 0 && !hasDenied && !parsed.failedStatus;
 
     return {
       sessionId: request.sessionId,
@@ -170,10 +201,11 @@ export class AntigravityAdapter implements AgentAdapter {
       output: parsed.text,
       errorOutput,
       exitCode: res.exitCode,
-      cancelled: res.cancelled,
+      cancelled,
       ...(quotaExceeded ? { quotaExceeded: true } : {}),
       durationMs: res.durationMs,
       ...(parsed.usage ? { usage: parsed.usage } : {}),
+      ...(parsed.structuredOutput !== undefined ? { structuredOutput: parsed.structuredOutput } : {}),
     };
   }
 
