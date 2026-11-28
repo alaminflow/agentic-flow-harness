@@ -316,9 +316,12 @@ export class Orchestrator {
         externalSessionId: externalSessionId ?? null,
       });
 
-      if (execResult.cancelled) {
+      if (execResult.cancelled || this.repos.runs.findById(run.id)?.status === 'cancelled') {
         this.repos.runs.updateStatus(run.id, 'cancelled', 'Execution cancelled');
-        this.taskEngine.transitionStatus(task.id, 'cancelled', 'Execution cancelled');
+        const currentTask = this.taskEngine.getTask(task.id);
+        if (currentTask && currentTask.status !== 'cancelled' && currentTask.status !== 'completed') {
+          this.taskEngine.transitionStatus(task.id, 'cancelled', 'Execution cancelled');
+        }
         const report = this.writeReport(homeDir, project, task, run.id, options.adapter.name, attempt, 'cancelled', 'Execution cancelled.', workspaceId, wsMgr, lastChecks, lastOutput);
         return {
           taskId: task.id,
@@ -385,17 +388,21 @@ export class Orchestrator {
             prompt: reviewPrompt,
             workingDirectory: workingDir,
             model: options.model ?? cfg.defaultModel,
-            isolatedWorkspace: Boolean(workspaceId),
+            isolatedWorkspace: false,
             timeoutMs: Math.min(options.timeoutMs ?? 300_000, 300_000),
             signal: options.signal,
           });
-          const idx = revResult.output.indexOf('REVIEW_REJECTED:');
-          if (idx !== -1) {
-            lastFeedback = revResult.output.slice(idx).trim();
+          const rejectedIdx = revResult.output.indexOf('REVIEW_REJECTED:');
+          const approved = revResult.success && revResult.output.includes('REVIEW_APPROVED') && rejectedIdx === -1;
+          if (!approved) {
+            lastFeedback =
+              rejectedIdx !== -1
+                ? revResult.output.slice(rejectedIdx).trim()
+                : `Review gate failed closed (missing REVIEW_APPROVED): ${revResult.errorOutput || revResult.output || 'no output'}`.slice(0, 1000);
             repairMode = true;
             this.repos.runs.updateStatus(run.id, 'failed', lastFeedback);
             if (attempt < maxAttempts) {
-              this.taskEngine.transitionStatus(task.id, 'running', 'Retrying after review rejection');
+              this.taskEngine.transitionStatus(task.id, 'running', 'Retrying after review gate');
             }
             continue;
           }

@@ -40,6 +40,32 @@ export interface SpawnCliOutput {
   durationMs: number;
 }
 
+const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
+const KILL_GRACE_MS = 5_000;
+
+function appendBounded(current: string, chunk: string, maxBytes: number = MAX_OUTPUT_BYTES): string {
+  const combined = current + chunk;
+  if (combined.length <= maxBytes) return combined;
+  const half = Math.floor(maxBytes / 2);
+  return `${combined.slice(0, half)}\n...[truncated]...\n${combined.slice(-half)}`;
+}
+
+function killGroup(child: ChildProcess, signal: NodeJS.Signals): void {
+  if (child.pid && process.platform !== 'win32') {
+    try {
+      process.kill(-child.pid, signal);
+      return;
+    } catch {
+      // Fall back to direct child kill
+    }
+  }
+  try {
+    child.kill(signal);
+  } catch {
+    // Process already exited
+  }
+}
+
 /** Spawns a non-interactive CLI runtime with bounded timeout, streaming output, and AbortSignal cancellation. */
 export function spawnCliProcess(opts: SpawnCliOptions): Promise<SpawnCliOutput> {
   const start = Date.now();
@@ -49,18 +75,36 @@ export function spawnCliProcess(opts: SpawnCliOptions): Promise<SpawnCliOutput> 
     let cancelled = false;
     let timedOut = false;
     let settled = false;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
 
     const child = spawn(opts.binaryPath, opts.args, {
       cwd: opts.cwd,
+      detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
     opts.activeProcesses.set(opts.sessionId, child);
 
+    const terminate = () => {
+      killGroup(child, 'SIGTERM');
+      if (!killTimer) {
+        killTimer = setTimeout(() => {
+          killGroup(child, 'SIGKILL');
+        }, KILL_GRACE_MS);
+      }
+    };
+
+    const onAbort = () => {
+      cancelled = true;
+      terminate();
+    };
+
     const finish = (exitCode: number | null) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
+      opts.signal?.removeEventListener('abort', onAbort);
       opts.activeProcesses.delete(opts.sessionId);
       resolve({
         stdout,
@@ -74,43 +118,32 @@ export function spawnCliProcess(opts: SpawnCliOptions): Promise<SpawnCliOutput> 
 
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill('SIGTERM');
-      stderr += `\nExecution timed out after ${opts.timeoutMs}ms.`;
-      finish(null);
+      stderr = appendBounded(stderr, `\nExecution timed out after ${opts.timeoutMs}ms.`);
+      terminate();
     }, opts.timeoutMs);
 
     if (opts.signal) {
       if (opts.signal.aborted) {
-        cancelled = true;
-        child.kill('SIGTERM');
-        finish(null);
-        return;
+        onAbort();
+      } else {
+        opts.signal.addEventListener('abort', onAbort, { once: true });
       }
-      opts.signal.addEventListener(
-        'abort',
-        () => {
-          cancelled = true;
-          child.kill('SIGTERM');
-          finish(null);
-        },
-        { once: true }
-      );
     }
 
     child.stdout?.on('data', (chunk: Buffer) => {
       const text = chunk.toString('utf8');
-      stdout += text;
+      stdout = appendBounded(stdout, text);
       opts.onOutput?.(text);
     });
 
     child.stderr?.on('data', (chunk: Buffer) => {
       const text = chunk.toString('utf8');
-      stderr += text;
+      stderr = appendBounded(stderr, text);
       opts.onOutput?.(text);
     });
 
     child.on('error', (err) => {
-      stderr += err.message;
+      stderr = appendBounded(stderr, err.message);
       finish(1);
     });
 

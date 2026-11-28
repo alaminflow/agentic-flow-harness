@@ -237,11 +237,18 @@ export class WorkspaceManager {
     }
 
     if (patch.trim().length > 0) {
-      const applyRes = spawnSync('git', ['apply', '--whitespace=nowarn'], {
+      let applyRes = spawnSync('git', ['apply', '--whitespace=nowarn'], {
         cwd: repoPath,
         input: patch,
         encoding: 'utf8',
       });
+      if (applyRes.status !== 0) {
+        applyRes = spawnSync('git', ['apply', '--3way', '--whitespace=nowarn'], {
+          cwd: repoPath,
+          input: patch,
+          encoding: 'utf8',
+        });
+      }
       if (applyRes.status !== 0) {
         throw new WorkspaceError(`Failed to apply worktree patch: ${applyRes.stderr}`);
       }
