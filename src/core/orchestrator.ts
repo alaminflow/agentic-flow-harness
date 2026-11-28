@@ -324,7 +324,7 @@ export class Orchestrator {
           sessionId: session.id,
           prompt,
           workingDirectory: workingDir,
-          model: options.model ?? cfg.defaultModel,
+          model: options.model ?? cfg.modelRouting?.[task.type] ?? cfg.defaultModel,
           externalSessionId,
           isolatedWorkspace: Boolean(workspaceId),
           timeoutMs: options.timeoutMs ?? cfg.defaultTimeoutMs,
