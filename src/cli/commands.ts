@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { AdapterRegistry } from '../adapters/registry.js';
+import type { AgentAdapter } from '../adapters/types.js';
 import type { AfhConfig, WorkspaceMode } from '../core/config.js';
 import { SpecIntakeEngine } from '../core/intake.js';
 import { MemoryStore, type MemoryEntry } from '../core/memory-store.js';
@@ -827,7 +828,7 @@ export async function handleNext(ctx: CliContext): Promise<number> {
   return 0;
 }
 
-export async function handleAuto(ctx: CliContext): Promise<number> {
+export async function handleAuto(ctx: CliContext, adapterOverride?: AgentAdapter): Promise<number> {
   const proj = resolveProject(ctx.db, ctx.cwd, getStringFlag(ctx.args.flags, 'project'));
   const adapterName = getStringFlag(ctx.args.flags, 'adapter') ?? ctx.config.defaultAdapter;
   const model = getStringFlag(ctx.args.flags, 'model') ?? ctx.config.defaultModel;
@@ -846,10 +847,11 @@ export async function handleAuto(ctx: CliContext): Promise<number> {
     return 2;
   }
 
-  const adapter = new AdapterRegistry().get(adapterName);
+  const adapter = adapterOverride ?? new AdapterRegistry().get(adapterName);
   const taskEngine = new TaskEngine(ctx.db);
   const orchestrator = new Orchestrator(ctx.db);
   const wsMgr = new WorkspaceManager(ctx.db);
+  const repos = createRepositories(ctx.db);
 
   const ac = new AbortController();
   const onSignal = () => {
@@ -860,33 +862,27 @@ export async function handleAuto(ctx: CliContext): Promise<number> {
 
   const results: Array<{ taskId: string; title: string; runId: string; status: string; landed?: boolean }> = [];
   let stopReason = 'queue_empty';
+  let startedCount = 0;
+  let stopped = false;
+  const review = Boolean(ctx.args.flags['review']);
+  const inFlight = new Map<string, Promise<void>>();
+  let landChain: Promise<void> = Promise.resolve();
 
-  try {
-  for (let i = 0; i < limit; ) {
-    const readyBatch: ReturnType<typeof taskEngine.listTasks> = [];
-    if (parallel > 1) {
-      const candidates = taskEngine
-        .listTasks(proj.id)
-        .filter((t) => (t.status === 'pending' || t.status === 'planned') && taskEngine.areDependenciesSatisfied(t.id));
-      readyBatch.push(...candidates.slice(0, Math.min(parallel, limit - i)));
-    } else {
+  const fillSlots = () => {
+    while (!stopped && !ac.signal.aborted && inFlight.size < parallel && startedCount < limit) {
       const next = taskEngine.getNextReadyTask(proj.id);
-      if (next) readyBatch.push(next);
-    }
+      if (!next || inFlight.has(next.id)) {
+        break;
+      }
+      startedCount++;
+      const idx = startedCount;
+      if (!ctx.json) {
+        process.stdout.write(`\n=== [${idx}] Running ${next.id.slice(0, 8)}: ${next.title} ===\n`);
+      }
 
-    if (readyBatch.length === 0) {
-      stopReason = 'queue_empty';
-      break;
-    }
-
-    const review = Boolean(ctx.args.flags['review']);
-    const waveResults = await Promise.all(
-      readyBatch.map(async (t, idx) => {
-        if (!ctx.json) {
-          process.stdout.write(`\n=== [${i + idx + 1}] Running ${t.id.slice(0, 8)}: ${t.title} ===\n`);
-        }
+      const taskPromise = (async () => {
         const res = await orchestrator.runTask({
-          taskId: t.id,
+          taskId: next.id,
           adapter,
           model,
           workspaceMode,
@@ -895,47 +891,71 @@ export async function handleAuto(ctx: CliContext): Promise<number> {
           signal: ac.signal,
           onOutput: ctx.json || parallel > 1 ? undefined : (chunk) => process.stdout.write(chunk),
         });
-        return { task: t, res };
-      })
-    );
 
-    let failedTaskId: string | undefined;
-    for (const { task: t, res } of waveResults) {
-      let landed = false;
-      if (res.status === 'completed' && autoLand && res.workspaceId) {
-        const commitMessage = autoCommit ? `feat(afh): ${t.title}` : undefined;
-        const landRes = await wsMgr.landWorktree(res.workspaceId, proj.root_path, {
-          commitMessage,
-        });
-        landed = landRes.applied;
-        if (!ctx.json) {
-          process.stdout.write(`Landed (${t.id.slice(0, 8)}): ${landRes.message}\n`);
+        await (landChain = landChain.then(async () => {
+          let landed = false;
+          let finalStatus = res.status;
+          if (res.status === 'completed' && autoLand && res.workspaceId) {
+            const commitMessage = autoCommit ? `feat(afh): ${next.title}` : undefined;
+            try {
+              const landRes = await wsMgr.landWorktree(res.workspaceId, proj.root_path, {
+                commitMessage,
+              });
+              landed = landRes.applied;
+              if (!ctx.json) {
+                process.stdout.write(`Landed (${next.id.slice(0, 8)}): ${landRes.message}\n`);
+              }
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : String(err);
+              finalStatus = 'failed';
+              repos.runs.updateStatus(res.runId, 'failed', msg);
+              const cur = taskEngine.getTask(next.id);
+              if (cur && cur.status === 'completed') {
+                ctx.db.prepare(`UPDATE tasks SET status = 'failed', updated_at = datetime('now') WHERE id = ?`).run(next.id);
+              }
+              stopped = true;
+              if (!stopReason.startsWith('task_failed:')) {
+                stopReason = `task_failed:${next.id.slice(0, 8)}`;
+              }
+              process.stderr.write(`Land failed (${next.id.slice(0, 8)}): ${msg}\n`);
+              for (const lr of results.filter((r) => r.landed)) {
+                process.stderr.write(`  Undo: afh undo ${lr.runId.slice(0, 8)}\n`);
+              }
+            }
+          }
+
+          results.push({
+            taskId: next.id,
+            title: next.title,
+            runId: res.runId,
+            status: finalStatus,
+            ...(autoLand ? { landed } : {}),
+          });
+
+          if (finalStatus !== 'completed' && !stopped) {
+            stopped = true;
+            stopReason = `task_failed:${next.id.slice(0, 8)}`;
+          }
+        }));
+      })().finally(() => {
+        inFlight.delete(next.id);
+        if (!stopped && startedCount < limit) {
+          fillSlots();
         }
-      }
-
-      results.push({
-        taskId: t.id,
-        title: t.title,
-        runId: res.runId,
-        status: res.status,
-        ...(autoLand ? { landed } : {}),
       });
 
-      if (res.status !== 'completed' && !failedTaskId) {
-        failedTaskId = t.id.slice(0, 8);
-      }
+      inFlight.set(next.id, taskPromise);
     }
+  };
 
-    i += readyBatch.length;
-    if (failedTaskId) {
-      stopReason = `task_failed:${failedTaskId}`;
-      break;
+  try {
+    fillSlots();
+    while (inFlight.size > 0) {
+      await Promise.race(inFlight.values());
     }
-    if (i >= limit) {
+    if (!stopped && startedCount >= limit && taskEngine.getNextReadyTask(proj.id)) {
       stopReason = 'limit_reached';
-      break;
     }
-  }
   } finally {
     process.off('SIGINT', onSignal);
     process.off('SIGTERM', onSignal);
