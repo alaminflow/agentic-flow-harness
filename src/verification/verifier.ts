@@ -17,13 +17,14 @@ export interface VerificationCheck {
 export interface VerificationProfile {
   name: string;
   checks: VerificationCheck[];
+  failFast?: boolean;
 }
 
 export interface CheckEvidence {
   name: string;
   passed: boolean;
   exitCode: number;
-  failureClass?: 'command_failed' | 'timeout' | 'execution_error';
+  failureClass?: 'command_failed' | 'timeout' | 'execution_error' | 'output_overflow';
   stdout: string;
   stderr: string;
   durationMs: number;
@@ -47,15 +48,33 @@ export class Verifier {
     taskId: string,
     runId: string,
     workingDirectory: string,
-    profile: VerificationProfile
+    profile: VerificationProfile,
+    options?: { env?: NodeJS.ProcessEnv; signal?: AbortSignal }
   ): Promise<VerificationResult> {
     if (profile.checks.length === 0) {
       throw new Error(`Verification profile "${profile.name}" has no checks.`);
     }
 
+    const tailEvidence = (s: string): string => {
+      const trimmed = s.trim();
+      return trimmed.length > 50_000 ? trimmed.slice(-50_000) : trimmed;
+    };
+
     const checks: CheckEvidence[] = [];
 
     for (const check of profile.checks) {
+      if (options?.signal?.aborted) {
+        checks.push({
+          name: check.name,
+          passed: false,
+          exitCode: 1,
+          failureClass: 'execution_error',
+          stdout: '',
+          stderr: 'Verification aborted.',
+          durationMs: 0,
+        });
+        break;
+      }
       const start = Date.now();
       try {
         const { stdout, stderr } = await execFileAsync(
@@ -63,16 +82,18 @@ export class Verifier {
           check.args ?? [],
           {
             cwd: workingDirectory,
-            timeout: check.timeoutMs ?? 30_000,
-            maxBuffer: 1024 * 1024,
+            timeout: check.timeoutMs ?? 300_000,
+            maxBuffer: 10 * 1024 * 1024,
+            ...(options?.env ? { env: options.env } : {}),
+            ...(options?.signal ? { signal: options.signal } : {}),
           }
         );
         checks.push({
           name: check.name,
           passed: true,
           exitCode: 0,
-          stdout: stdout.trim(),
-          stderr: stderr.trim(),
+          stdout: tailEvidence(stdout),
+          stderr: tailEvidence(stderr),
           durationMs: Date.now() - start,
         });
       } catch (err: unknown) {
@@ -83,17 +104,25 @@ export class Verifier {
           stderr?: string;
           message?: string;
         };
-        const isTimeout = Boolean(execErr.killed);
+        let failureClass: CheckEvidence['failureClass'];
+        if (execErr.code === 'ENOENT') failureClass = 'execution_error';
+        else if (execErr.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') failureClass = 'output_overflow';
+        else if (execErr.killed) failureClass = 'timeout';
+        else failureClass = 'command_failed';
+
         const exitCode = typeof execErr.code === 'number' ? execErr.code : 1;
         checks.push({
           name: check.name,
           passed: false,
           exitCode,
-          failureClass: isTimeout ? 'timeout' : 'command_failed',
-          stdout: (execErr.stdout ?? '').trim(),
-          stderr: (execErr.stderr ?? execErr.message ?? '').trim(),
+          failureClass,
+          stdout: tailEvidence(execErr.stdout ?? ''),
+          stderr: tailEvidence(execErr.stderr ?? execErr.message ?? ''),
           durationMs: Date.now() - start,
         });
+        if (profile.failFast) {
+          break;
+        }
       }
     }
 

@@ -424,7 +424,14 @@ export class Orchestrator {
           task.id,
           run.id,
           workingDir,
-          verificationProfile
+          {
+            ...verificationProfile,
+            failFast: verificationProfile.failFast ?? cfg.verificationFailFast,
+          },
+          {
+            env: this.buildSanitizedEnv(undefined, cfg.extraEnvKeys),
+            signal: options.signal,
+          }
         );
         lastChecks = verResult.checks;
 

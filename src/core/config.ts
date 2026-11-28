@@ -20,6 +20,7 @@ export interface ProjectConfigFile {
   defaultTimeoutMs?: number;
   autoAllowCommands?: string[];
   verificationChecks?: VerificationCheck[];
+  verificationFailFast?: boolean;
   workspaceSetup?: WorkspaceSetupConfig;
   modelRouting?: Record<string, string>;
   extraEnvKeys?: string[];
@@ -43,6 +44,7 @@ export interface AfhConfig {
   defaultTimeoutMs: number;
   autoAllowCommands: string[];
   verificationChecks: VerificationCheck[];
+  verificationFailFast: boolean;
   workspaceSetup?: WorkspaceSetupConfig;
   modelRouting?: Record<string, string>;
   extraEnvKeys: string[];
@@ -167,6 +169,9 @@ export function loadConfig(
   const verificationChecks =
     projectCfg.verificationChecks ?? globalCfg.verificationChecks ?? [];
 
+  const verificationFailFast =
+    projectCfg.verificationFailFast ?? globalCfg.verificationFailFast ?? false;
+
   const workspaceSetup = projectCfg.workspaceSetup ?? globalCfg.workspaceSetup;
   const modelRouting = {
     ...(globalCfg.modelRouting ?? {}),
@@ -191,6 +196,7 @@ export function loadConfig(
     defaultTimeoutMs,
     autoAllowCommands,
     verificationChecks,
+    verificationFailFast,
     ...(workspaceSetup ? { workspaceSetup } : {}),
     ...(Object.keys(modelRouting).length > 0 ? { modelRouting } : {}),
     extraEnvKeys,
