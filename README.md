@@ -42,13 +42,13 @@ Running an AI coding agent directly in your repository leaves you with no task h
 
 | Capability | Status | Details |
 |---|---|---|
-| **Runtime Adapters** | Built | `agy` (default), `opencode`, `claude`, `mock` via `AdapterRegistry` |
-| **Git Worktree Isolation** | Built | Automatic worktree creation, tracked + untracked `diff`, dirty-repo guard, `land` & `discard` |
-| **Independent Verifier** | Built | Auto-detects scripts (`typecheck`, `lint`, `build`, `test`, `pytest`, `cargo test`, `go test`) |
-| **Orchestrator & Resume** | Built | `plan`, `run`, `quick`, `resume` from SQLite checkpoints, `stop`, Markdown run reports |
-| **Policy & Approvals** | Built | Workspace path-traversal guard, hard-denied commands, `autoAllowCommands`, approval queue |
-| **Context, Memory & Workflows** | Built | Byte-bounded git-aware context, approved `MemoryStore`, 7 built-in workflows, `.afh/skills/` loader |
-| **CLI & Local Web Dashboard** | Built | Global `afh` CLI (`--json` supported) + `afh ui` dashboard on `127.0.0.1:4310` |
+| **Runtime Adapters** | Built | `agy` (default), `opencode`, `claude`, `mock` via `AdapterRegistry` (with `--json-schema`, `--print-timeout`, token/cost usage tracking) |
+| **Git Worktree Isolation** | Built | Automatic worktree creation, `workspaceSetup` (`copyFiles` + `commands`), tracked + untracked `diff`, atomic `cherry-pick` `land`, `undo`, & `discard` |
+| **Independent Verifier** | Built | Auto-detects scripts (`typecheck`, `lint`, `build`, `test`, `pytest`, `cargo test`, `go test`), `verificationFailFast`, 300s default timeout, failure classification |
+| **Orchestrator & Resume** | Built | Crash-safe atomic task claiming, 15s heartbeat, `plan`, `run`, `auto --parallel N` (continuous DAG pool), `quick`, `resume`, `stop`, `doctor --fix`, Markdown reports |
+| **Policy & Approvals** | Built | Workspace path-traversal guard, hard-denied commands, `autoAllowCommands`, tamper detection, read-only `--review` gate, approval queue |
+| **Context, Memory & Workflows** | Built | Byte-bounded git-aware context, approved `MemoryStore`, 7 built-in workflows, `.afh/skills/` loader, per-task-type `modelRouting` |
+| **CLI & Local Web Dashboard** | Built | Global `afh` CLI (`--json` supported) + `afh ui` dashboard on `127.0.0.1:4310` with live SSE output streaming & token/cost metrics |
 | **MCP Integrations** | Built | `McpRegistry` (`~/.afh/mcp.json` + `.afh/mcp.json`), templates (`context7`, `playwright`, `postgres`, `sqlite`, `github`), `afh mcp sync` |
 
 ---
@@ -133,18 +133,25 @@ afh task create \
 
 afh plan <taskId>
 afh run <taskId>
+afh run <taskId> --review               # Run fresh-context read-only review gate before completion
 afh run <taskId> --adapter opencode
 afh run <taskId> --adapter claude --model sonnet
 afh run <taskId> --in-place
+
+# Continuous parallel DAG execution across ready tasks (worktree mode required):
+afh auto --parallel 3 --land --commit
 ```
 
-### 3. Review, Verify & Land
+### 3. Review, Verify, Land & Undo
 ```bash
 afh report <runId>       # Read Markdown run report & verification evidence
 afh diff <runId>         # Inspect tracked + untracked diff inside the worktree
-afh land <runId>         # Apply verified changes to your repo and clean up worktree
+afh land <runId> --commit # Atomically cherry-pick verified changes & persist commit SHA
+afh undo <runId>         # Revert a landed commit if needed
 # Or discard changes:
 afh discard <runId>
+# Reconcile stale runs, orphan PIDs, and pruned worktrees:
+afh doctor --fix
 ```
 
 ### 4. Monitor & Dashboard
@@ -164,12 +171,12 @@ afh ui                   # Open local web dashboard at http://127.0.0.1:4310
 | `afh intake <spec-file> [--dry-run] [--adapter ...]` | Decompose an approved spec/PRD into bounded tasks & dependencies |
 | `afh project add <path> \| list \| show [id] \| analyze [path]` | Manage registered repositories |
 | `afh task create --title "..." [--type ...] [--criteria ...] [--priority N] [--depend <id>]` | Create a bounded task |
-| `afh task list [--project <name>] [--status <s>]` | List tasks |
+| `afh task list [--project <name>] [--status <s>] [--all]` | List tasks (`--all` includes standalone verification tasks) |
 | `afh task show <id> \| cancel <id> \| depend <id> <depId>` | Inspect, cancel, or link task dependencies |
 | `afh plan <taskId>` | Gather context, resolve checks, transition task to `planned` |
 | `afh next` | Show the next ready task (all dependencies completed) |
-| `afh run [taskId] [--adapter agy\|opencode\|claude\|mock] [--model <m>] [--workflow <w>] [--worktree\|--in-place]` | Execute task (omit `taskId` to auto-run next ready task) |
-| `afh auto [--limit N] [--parallel N] [--land] [--commit]` | Run ready tasks via continuous DAG worker pool (`--parallel > 1` requires worktree mode) |
+| `afh run [taskId] [--adapter agy\|opencode\|claude\|mock] [--model <m>] [--workflow <w>] [--worktree\|--in-place] [--review]` | Execute task (omit `taskId` to auto-run next ready task) |
+| `afh auto [--limit N] [--parallel N] [--land] [--commit] [--review]` | Run ready tasks via continuous DAG worker pool (`--parallel > 1` requires worktree mode) |
 | `afh quick "<prompt>" [options]` | Create and run a task in one command |
 | `afh resume <runId> [--adapter ...]` | Resume a failed or interrupted run from its last checkpoint/worktree |
 | `afh stop <runId>` | Cancel an active run |
@@ -186,6 +193,7 @@ afh ui                   # Open local web dashboard at http://127.0.0.1:4310
 | `afh report <runId>` | Print Markdown run report |
 | `afh status` | Print system metrics JSON |
 | `afh doctor [--fix]` | Check config, SQLite migrations, and installed agent runtimes (`--fix` reconciles stale runs, orphan PIDs, and missing worktrees) |
+| `afh audit` | Audit current repo for AI-harness readiness |
 | `afh ui [--port 4310]` | Start local web dashboard on `127.0.0.1` with live SSE run output streaming (`/api/runs/:id/stream`) |
 
 Pass `--json` to any command for structured JSON output.
@@ -196,7 +204,7 @@ Pass `--json` to any command for structured JSON output.
 
 ### Layered Configuration
 Merged in order (later overrides earlier):
-1. **Defaults:** `defaultAdapter: "agy"`, `defaultWorkspaceMode: "worktree"`, `defaultRetryBudget: 2`, `defaultTimeoutMs: 300000`, `uiPort: 4310`
+1. **Defaults:** `defaultAdapter: "agy"`, `defaultWorkspaceMode: "worktree"`, `defaultRetryBudget: 2`, `defaultTimeoutMs: 900000`, `verificationFailFast: false`, `uiPort: 4310`
 2. **Global:** `~/.afh/config.json`
 3. **Project:** `<repo>/.afh/config.json`
 4. **Environment:** `AFH_HOME`, `AFH_DB_PATH`, `AFH_ADAPTER`, `AFH_MODEL`, `AFH_LOG_LEVEL`, `AFH_LOG_JSON`, `AFH_UI_PORT`
@@ -234,12 +242,15 @@ Loaded skills are automatically injected into the agent prompt by `Orchestrator`
 
 ## Security & Safety Model
 
-- **Workspace boundaries:** `fs.read_file` rejects `../` traversal outside the workspace.
+- **Workspace boundaries:** `fs.read_file` rejects `../` traversal outside the workspace; `workspaceSetup.copyFiles` rejects traversal and sibling-prefix paths.
 - **Hard-denied commands:** `rm`, `mkfs`, `dd`, `shutdown`, `reboot`, `halt`, and `poweroff` are always denied by `PolicyEngine`, even if added to `autoAllowCommands`.
 - **Approval gating:** Write and exec tool calls require explicit approval unless allowlisted.
+- **Tamper detection & empty-diff guard:** Code tasks (`feature`, `bug-fix`, `refactor`, `test`) fail on empty diffs, and modifications to verification configs (`package.json` scripts, test configs, deleted tests) fail without `--review` or require `--force` on `afh land`.
+- **Read-only review gate:** `--review` runs a fresh-context review in read-only mode (`claude --permission-mode plan`, `agy --mode default`) with structured JSON schema evaluation when supported.
+- **Atomic landing & undo:** `afh land` uses `git cherry-pick -x` with automatic `--abort` on conflict (no partial working-tree pollution) and records `land_commit_sha` for `afh undo <runId>`.
 - **Environment scoping:** Agent subprocesses receive a minimal allowlisted environment; provider API keys are scoped per adapter (`agy` receives none, `claude` receives `ANTHROPIC_API_KEY`, `opencode` receives configured provider keys, plus optional `extraEnvKeys`).
 - **Secret redaction & land scan:** Unified secret patterns (`src/core/secrets.ts`) mask credentials in logs/reports and block accidental secret commits on `afh land`.
-- **Local-only UI:** `afh ui` binds strictly to `127.0.0.1`.
+- **Local-only UI:** `afh ui` binds strictly to `127.0.0.1`, validates local `Host`/`Origin` headers, and requires `application/json` on mutating requests.
 
 ---
 
@@ -255,7 +266,7 @@ npm test            # Run all unit & integration tests
 
 ## Project Status & Roadmap
 
-All 17 specification phases and 8 daily-driver milestones are implemented and tested. See [TASKS.md](./TASKS.md) for the complete checklist.
+All 17 specification phases, 11 daily-driver milestones, and v0.2.0 hardening tickets (P0–P2) are implemented and tested. See [CHANGELOG.md](./CHANGELOG.md) and [TASKS.md](./TASKS.md) for details.
 
 ## Documentation
 
@@ -263,3 +274,5 @@ All 17 specification phases and 8 daily-driver milestones are implemented and te
 - [Architecture Overview](./docs/architecture.md)
 - [ADR 0001: Core Stack](./docs/adr/0001-core-stack.md)
 - [Master System Specification](./AFH_Master_System_Specification.md)
+- [Changelog](./CHANGELOG.md)
+- [Security Policy](./SECURITY.md)
