@@ -496,13 +496,13 @@ export class Orchestrator {
         }
       }
 
+      const CODE_TASK_TYPES = new Set(['feature', 'bug-fix', 'refactor', 'test']);
       const changedFiles = workspaceId ? await this.collectChangedList(wsMgr, workspaceId) : [];
       if (
-        options.review &&
         options.adapter.name !== 'mock' &&
         workspaceId &&
         changedFiles.length === 0 &&
-        (task.type === 'feature' || task.type === 'bug-fix' || task.type === 'refactor')
+        CODE_TASK_TYPES.has(task.type)
       ) {
         lastFeedback = 'No files were modified in the worktree (empty diff).';
         this.repos.runs.updateStatus(run.id, 'failed', lastFeedback);
@@ -513,15 +513,26 @@ export class Orchestrator {
         break;
       }
 
-      const tamperFiles = changedFiles.filter((f) =>
-        /(^|\/)(package\.json|\.afh\/config\.json|vitest\.config\.|jest\.config\.|tsconfig\.json)/.test(f)
-      );
+      const tamperFiles = workspaceId
+        ? await this.detectTamperedFiles(wsMgr, workspaceId, changedFiles)
+        : [];
       if (tamperFiles.length > 0) {
         this.repos.events.append(
           'verification.config_modified',
           { files: tamperFiles },
           { taskId: task.id, runId: run.id }
         );
+        if (!options.review) {
+          lastFeedback = `Verification config modified (${tamperFiles.join(', ')}) — verification config modified — re-run with --review or revert these changes.`;
+          this.repos.runs.updateStatus(run.id, 'failed', lastFeedback);
+          if (attempt < maxAttempts) {
+            this.taskEngine.transitionStatus(task.id, 'running', 'Retrying after verification config tamper');
+            continue;
+          }
+          break;
+        } else {
+          this.db.prepare(`UPDATE runs SET requires_force_land = 1 WHERE id = ?`).run(run.id);
+        }
       }
 
       this.repos.runs.updateStatus(run.id, 'completed');
@@ -742,6 +753,70 @@ export class Orchestrator {
   private async collectChangedList(wsMgr: WorkspaceManager, workspaceId: string): Promise<string[]> {
     const summary = await wsMgr.getChangedFiles(workspaceId);
     return [...summary.modified, ...summary.untracked];
+  }
+
+  private async detectTamperedFiles(
+    wsMgr: WorkspaceManager,
+    workspaceId: string,
+    changedFiles: string[]
+  ): Promise<string[]> {
+    const ws = wsMgr.getById(workspaceId);
+    if (!ws || !fs.existsSync(ws.path)) return [];
+
+    const tampered = new Set<string>();
+    const criticalConfigRe =
+      /(^|\/)(\.afh\/config\.json|vitest\.config\.[^/]+|jest\.config\.[^/]+|playwright\.config\.[^/]+|tsconfig\.json)$/;
+
+    for (const file of changedFiles) {
+      if (criticalConfigRe.test(file)) {
+        tampered.add(file);
+        continue;
+      }
+      if (file === 'package.json' || file.endsWith('/package.json')) {
+        const baseRef = ws.base_commit ?? 'HEAD';
+        try {
+          const { stdout: baseRaw } = await execFileAsync(
+            'git',
+            ['show', `${baseRef}:${file}`],
+            { cwd: ws.path }
+          );
+          const curRaw = fs.readFileSync(path.join(ws.path, file), 'utf8');
+          const baseScripts = (JSON.parse(baseRaw) as { scripts?: Record<string, string> }).scripts ?? {};
+          const curScripts = (JSON.parse(curRaw) as { scripts?: Record<string, string> }).scripts ?? {};
+          const allKeys = new Set([...Object.keys(baseScripts), ...Object.keys(curScripts)]);
+          for (const k of allKeys) {
+            if (baseScripts[k] !== curScripts[k]) {
+              tampered.add(file);
+              break;
+            }
+          }
+        } catch {
+          tampered.add(file);
+        }
+      }
+    }
+
+    // Check deleted test files via git status --porcelain=v1 -z
+    try {
+      const { stdout } = await execFileAsync(
+        'git',
+        ['status', '--porcelain=v1', '-z'],
+        { cwd: ws.path }
+      );
+      const entries = stdout.split('\0').filter(Boolean);
+      const testPathRe = /(\.(test|spec)\.[jt]sx?$)|(^|\/)(test|tests|__tests__)\//;
+      for (const entry of entries) {
+        const xy = entry.slice(0, 2);
+        const filePath = entry.slice(3);
+        if ((xy[0] === 'D' || xy[1] === 'D') && testPathRe.test(filePath)) {
+          tampered.add(filePath);
+        }
+      }
+    } catch {
+      // Ignore status errors
+    }
+
+    return [...tampered];
   }
 
   private writeReport(

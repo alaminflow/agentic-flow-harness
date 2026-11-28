@@ -69,6 +69,7 @@ export interface RunRecord {
   started_at: string | null;
   finished_at: string | null;
   heartbeat_at: string | null;
+  requires_force_land?: number;
   created_at: string;
 }
 

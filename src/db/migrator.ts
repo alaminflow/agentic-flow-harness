@@ -200,6 +200,13 @@ export const INITIAL_MIGRATIONS: Migration[] = [
       ALTER TABLE workspaces ADD COLUMN land_commit_sha TEXT;
     `,
   },
+  {
+    id: 8,
+    name: '008_runs_requires_force_land',
+    upSql: `
+      ALTER TABLE runs ADD COLUMN requires_force_land INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];
 
 export function runMigrations(

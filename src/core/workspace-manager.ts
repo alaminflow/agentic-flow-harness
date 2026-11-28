@@ -219,6 +219,17 @@ export class WorkspaceManager {
       );
     }
 
+    if (!options.force && ws.run_id) {
+      const runRow = this.db
+        .prepare(`SELECT requires_force_land FROM runs WHERE id = ?`)
+        .get(ws.run_id) as { requires_force_land?: number } | undefined;
+      if (runRow?.requires_force_land === 1) {
+        throw new WorkspaceError(
+          `verification config was modified; inspect with afh diff and pass --force`
+        );
+      }
+    }
+
     const changed = await this.getChangedFiles(workspaceId);
     const allFiles = [...changed.modified, ...changed.untracked];
     const totalFiles = allFiles.length;

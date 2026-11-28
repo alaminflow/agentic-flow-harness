@@ -60,6 +60,8 @@ if (prompt.includes('Task: Step 1')) {
     process.exit(1);
   }
   fs.writeFileSync(path.join(process.cwd(), 'step2.txt'), 'done2\\n');
+} else if (prompt.includes('Task: Step 3')) {
+  fs.writeFileSync(path.join(process.cwd(), 'step3.txt'), 'done3\\n');
 }
 console.log(JSON.stringify({ conversation_id: 'conv_m11', status: 'SUCCESS', response: 'ok' }));
 `,
