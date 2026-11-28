@@ -1,9 +1,13 @@
 {
   "name": "afh",
   "version": "0.1.0",
+  "license": "MIT",
   "description": "AlaminFlow Engineering Harness (AFH) — local-first, agent-agnostic engineering automation harness",
   "type": "module",
   "main": "dist/src/cli/index.js",
+  "files": [
+    "dist"
+  ],
   "bin": {
     "afh": "dist/src/cli/index.js"
   },
@@ -15,7 +19,7 @@
     "start": "node dist/src/cli/index.js"
   },
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=22.13.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
