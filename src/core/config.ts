@@ -22,6 +22,7 @@ export interface ProjectConfigFile {
   verificationChecks?: VerificationCheck[];
   workspaceSetup?: WorkspaceSetupConfig;
   modelRouting?: Record<string, string>;
+  extraEnvKeys?: string[];
 }
 
 export interface GlobalConfigFile extends ProjectConfigFile {
@@ -44,6 +45,7 @@ export interface AfhConfig {
   verificationChecks: VerificationCheck[];
   workspaceSetup?: WorkspaceSetupConfig;
   modelRouting?: Record<string, string>;
+  extraEnvKeys: string[];
   uiPort: number;
 }
 
@@ -170,6 +172,10 @@ export function loadConfig(
     ...(globalCfg.modelRouting ?? {}),
     ...(projectCfg.modelRouting ?? {}),
   };
+  const extraEnvKeys = [
+    ...(globalCfg.extraEnvKeys ?? []),
+    ...(projectCfg.extraEnvKeys ?? []),
+  ];
 
   const uiPort = Number(env.AFH_UI_PORT || globalCfg.uiPort || 4310);
 
@@ -187,6 +193,7 @@ export function loadConfig(
     verificationChecks,
     ...(workspaceSetup ? { workspaceSetup } : {}),
     ...(Object.keys(modelRouting).length > 0 ? { modelRouting } : {}),
+    extraEnvKeys,
     uiPort,
   };
 }

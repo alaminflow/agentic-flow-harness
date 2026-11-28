@@ -362,7 +362,7 @@ export class Orchestrator {
           timeoutMs: options.timeoutMs ?? cfg.defaultTimeoutMs,
           signal: options.signal,
           onOutput: options.onOutput,
-          env: this.buildSanitizedEnv(),
+          env: this.buildSanitizedEnv(options.adapter.name, cfg.extraEnvKeys),
           onSpawn: (pid) => {
             fs.mkdirSync(pidDir, { recursive: true });
             fs.writeFileSync(pidFile, String(pid), 'utf8');
@@ -460,15 +460,25 @@ export class Orchestrator {
             `## Diff (truncated to 16KB)\n\`\`\`diff\n${diff.slice(0, 16_384)}\n\`\`\``,
           ].filter(Boolean).join('\n\n');
           const revSession = await options.adapter.startSession(workingDir);
-          const revResult = await options.adapter.executeTask({
-            sessionId: revSession.id,
-            prompt: reviewPrompt,
-            workingDirectory: workingDir,
-            model: options.model ?? cfg.defaultModel,
-            isolatedWorkspace: false,
-            timeoutMs: Math.min(options.timeoutMs ?? 300_000, 300_000),
-            signal: options.signal,
-          });
+          let revResult;
+          try {
+            revResult = await options.adapter.executeTask({
+              sessionId: revSession.id,
+              prompt: reviewPrompt,
+              workingDirectory: workingDir,
+              model: options.model ?? cfg.defaultModel,
+              isolatedWorkspace: false,
+              timeoutMs: Math.min(options.timeoutMs ?? 300_000, 300_000),
+              signal: options.signal,
+              env: this.buildSanitizedEnv(options.adapter.name, cfg.extraEnvKeys),
+              onSpawn: (pid) => {
+                fs.mkdirSync(pidDir, { recursive: true });
+                fs.writeFileSync(pidFile, String(pid), 'utf8');
+              },
+            });
+          } finally {
+            fs.rmSync(pidFile, { force: true });
+          }
           const rejectedIdx = revResult.output.indexOf('REVIEW_REJECTED:');
           const approved = revResult.success && revResult.output.includes('REVIEW_APPROVED') && rejectedIdx === -1;
           if (!approved) {
@@ -586,36 +596,54 @@ export class Orchestrator {
     }
   }
 
-  private buildSanitizedEnv(): NodeJS.ProcessEnv {
-    const ALLOWED_EXACT = new Set([
+  buildSanitizedEnv(adapterName?: string, extraEnvKeys: string[] = []): NodeJS.ProcessEnv {
+    const BASE_ALLOWED_EXACT = new Set([
       'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TERM',
       'TMPDIR', 'TEMP', 'TMP', 'NODE_ENV', 'PNPM_HOME', 'NVM_DIR',
-      'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY',
       'CHROMIUM_PATH',
     ]);
+    const PROVIDER_ENV: Record<string, string[]> = {
+      agy: [],
+      claude: ['ANTHROPIC_API_KEY'],
+      opencode: ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY'],
+      mock: [],
+    };
+    const allowedExact = new Set(BASE_ALLOWED_EXACT);
+    if (adapterName && PROVIDER_ENV[adapterName]) {
+      for (const k of PROVIDER_ENV[adapterName]) {
+        allowedExact.add(k);
+      }
+    }
+    for (const k of extraEnvKeys) {
+      if (k) allowedExact.add(k);
+    }
     const ALLOWED_PREFIXES = ['AFH_', 'XDG_', 'LC_'];
     const env: NodeJS.ProcessEnv = {};
     for (const [k, v] of Object.entries(process.env)) {
       if (v === undefined) continue;
-      if (ALLOWED_EXACT.has(k) || ALLOWED_PREFIXES.some((p) => k.startsWith(p))) {
+      if (allowedExact.has(k) || ALLOWED_PREFIXES.some((p) => k.startsWith(p))) {
         env[k] = v;
       }
     }
     return env;
   }
 
-  private async bootstrapWorktree(
+  async bootstrapWorktree(
     repoPath: string,
     wsPath: string,
     setup?: { commands?: string[]; copyFiles?: string[] }
   ): Promise<void> {
     if (!setup) return;
+    const resolvedRepo = path.resolve(repoPath);
+    const resolvedWs = path.resolve(wsPath);
+    const repoPrefix = resolvedRepo.endsWith(path.sep) ? resolvedRepo : resolvedRepo + path.sep;
+    const wsPrefix = resolvedWs.endsWith(path.sep) ? resolvedWs : resolvedWs + path.sep;
+
     for (const relFile of setup.copyFiles ?? []) {
-      const normalized = path.normalize(relFile).replace(/^(\.\.(\/|\\|$))+/, '');
-      const src = path.resolve(repoPath, normalized);
-      const dest = path.resolve(wsPath, normalized);
-      if (!src.startsWith(path.resolve(repoPath)) || !dest.startsWith(path.resolve(wsPath))) {
-        continue;
+      const src = path.resolve(resolvedRepo, relFile);
+      const dest = path.resolve(resolvedWs, relFile);
+      if (!src.startsWith(repoPrefix) || !dest.startsWith(wsPrefix)) {
+        throw new Error(`Invalid copyFiles path "${relFile}": path traversal outside repository is not allowed.`);
       }
       if (fs.existsSync(src)) {
         fs.mkdirSync(path.dirname(dest), { recursive: true });
