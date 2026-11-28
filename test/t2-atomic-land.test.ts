@@ -1,0 +1,149 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { handleUndo } from '../src/cli/commands.js';
+import { parseArgs } from '../src/cli/args.js';
+import { loadConfig } from '../src/core/config.js';
+import { WorkspaceError, WorkspaceManager } from '../src/core/workspace-manager.js';
+import { openDatabase } from '../src/db/connection.js';
+import { runMigrations } from '../src/db/migrator.js';
+import { createRepositories } from '../src/db/repositories.js';
+
+function initGitRepo(dir: string): void {
+  execFileSync('git', ['init'], { cwd: dir });
+  execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: dir });
+  execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir });
+  fs.writeFileSync(path.join(dir, 'file.txt'), 'line 1\nline 2\nline 3\n', 'utf8');
+  execFileSync('git', ['add', '.'], { cwd: dir });
+  execFileSync('git', ['commit', '-m', 'init'], { cwd: dir });
+}
+
+describe('T2: Atomic landing (cherry-pick), persist land SHA, afh undo', () => {
+  it('aborts cleanly on conflict leaving main repo byte-identical', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'afh-t2-conflict-'));
+    const repoDir = path.join(tmpDir, 'repo');
+    const wtBase = path.join(tmpDir, 'wt');
+    fs.mkdirSync(repoDir);
+    initGitRepo(repoDir);
+
+    const db = openDatabase(':memory:');
+    try {
+      runMigrations(db);
+      const repos = createRepositories(db);
+      const proj = repos.projects.create({ name: 'T2Conflict', rootPath: repoDir });
+      const task = repos.tasks.create({ projectId: proj.id, title: 'T2', description: 'D', type: 'feature' });
+      const run = repos.runs.create(task.id, 'mock');
+
+      const wsMgr = new WorkspaceManager(db, wtBase);
+      const ws = await wsMgr.createWorktree(proj.id, repoDir, 'afh/conflict-test', run.id);
+
+      // Edit same line in worktree
+      fs.writeFileSync(path.join(ws.path, 'file.txt'), 'worktree line 1\nline 2\nline 3\n', 'utf8');
+
+      // Commit a conflicting change in main
+      fs.writeFileSync(path.join(repoDir, 'file.txt'), 'main line 1\nline 2\nline 3\n', 'utf8');
+      execFileSync('git', ['add', 'file.txt'], { cwd: repoDir });
+      execFileSync('git', ['commit', '-m', 'main conflicting edit'], { cwd: repoDir });
+      const headBefore = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoDir, encoding: 'utf8' }).trim();
+      const contentBefore = fs.readFileSync(path.join(repoDir, 'file.txt'), 'utf8');
+
+      await assert.rejects(
+        () => wsMgr.landWorktree(ws.id, repoDir, { commitMessage: 'feat: conflict' }),
+        (err: unknown) => err instanceof WorkspaceError && err.message.includes('file.txt')
+      );
+
+      const headAfter = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoDir, encoding: 'utf8' }).trim();
+      const statusAfter = execFileSync('git', ['status', '--porcelain'], { cwd: repoDir, encoding: 'utf8' }).trim();
+      const contentAfter = fs.readFileSync(path.join(repoDir, 'file.txt'), 'utf8');
+
+      assert.equal(headAfter, headBefore);
+      assert.equal(statusAfter, '');
+      assert.equal(contentAfter, contentBefore);
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('persists land_commit_sha on commit land and reverts via afh undo', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'afh-t2-undo-'));
+    const repoDir = path.join(tmpDir, 'repo');
+    const wtBase = path.join(tmpDir, 'wt');
+    fs.mkdirSync(repoDir);
+    initGitRepo(repoDir);
+
+    const db = openDatabase(':memory:');
+    try {
+      runMigrations(db);
+      const repos = createRepositories(db);
+      const proj = repos.projects.create({ name: 'T2Undo', rootPath: repoDir });
+      const task = repos.tasks.create({ projectId: proj.id, title: 'Add feature', description: 'D', type: 'feature' });
+      const run = repos.runs.create(task.id, 'mock');
+
+      const wsMgr = new WorkspaceManager(db, wtBase);
+      const ws = await wsMgr.createWorktree(proj.id, repoDir, 'afh/undo-test', run.id);
+      fs.writeFileSync(path.join(ws.path, 'file.txt'), 'updated content\n', 'utf8');
+
+      const landRes = await wsMgr.landWorktree(ws.id, repoDir, { commitMessage: 'feat: update file' });
+      assert.equal(landRes.applied, true);
+      assert.ok(landRes.commitSha);
+
+      const updatedWs = wsMgr.getById(ws.id);
+      assert.equal(updatedWs?.land_commit_sha, landRes.commitSha);
+      assert.equal(fs.readFileSync(path.join(repoDir, 'file.txt'), 'utf8'), 'updated content\n');
+
+      const cfg = loadConfig(process.env, repoDir);
+      const exitCode = await handleUndo({
+        db,
+        config: cfg,
+        cwd: repoDir,
+        args: parseArgs(['undo', run.id.slice(0, 8)]),
+        json: true,
+      });
+      assert.equal(exitCode, 0);
+      assert.equal(fs.readFileSync(path.join(repoDir, 'file.txt'), 'utf8'), 'line 1\nline 2\nline 3\n');
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('leaves staged changes and no commit when landed without commitMessage', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'afh-t2-nocommit-'));
+    const repoDir = path.join(tmpDir, 'repo');
+    const wtBase = path.join(tmpDir, 'wt');
+    fs.mkdirSync(repoDir);
+    initGitRepo(repoDir);
+
+    const db = openDatabase(':memory:');
+    try {
+      runMigrations(db);
+      const repos = createRepositories(db);
+      const proj = repos.projects.create({ name: 'T2NoCommit', rootPath: repoDir });
+      const task = repos.tasks.create({ projectId: proj.id, title: 'Staged only', description: 'D', type: 'feature' });
+      const run = repos.runs.create(task.id, 'mock');
+
+      const headBefore = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoDir, encoding: 'utf8' }).trim();
+      const wsMgr = new WorkspaceManager(db, wtBase);
+      const ws = await wsMgr.createWorktree(proj.id, repoDir, 'afh/nocommit-test', run.id);
+      fs.writeFileSync(path.join(ws.path, 'newfile.txt'), 'staged content\n', 'utf8');
+
+      const landRes = await wsMgr.landWorktree(ws.id, repoDir, {});
+      assert.equal(landRes.applied, true);
+      assert.equal(landRes.commitSha, undefined);
+
+      const headAfter = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoDir, encoding: 'utf8' }).trim();
+      assert.equal(headAfter, headBefore);
+
+      const staged = execFileSync('git', ['diff', '--cached', '--name-only'], { cwd: repoDir, encoding: 'utf8' }).trim();
+      assert.equal(staged, 'newfile.txt');
+      assert.equal(wsMgr.getById(ws.id)?.land_commit_sha, null);
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});

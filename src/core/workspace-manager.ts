@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile, spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { DatabaseSync } from 'node:sqlite';
 import type { WorkspaceRecord } from '../db/types.js';
@@ -247,27 +247,56 @@ export class WorkspaceManager {
     }
 
     if (patch.trim().length > 0) {
-      let applyRes = spawnSync('git', ['apply', '--whitespace=nowarn'], {
-        cwd: repoPath,
-        input: patch,
-        encoding: 'utf8',
-      });
-      if (applyRes.status !== 0) {
-        applyRes = spawnSync('git', ['apply', '--3way', '--whitespace=nowarn'], {
-          cwd: repoPath,
-          input: patch,
-          encoding: 'utf8',
-        });
+      const commitMsg = options.commitMessage ?? 'afh: landed changes';
+      try {
+        await execFileAsync('git', ['commit', '-m', commitMsg], { cwd: ws.path });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/Author identity unknown|unable to auto-detect email|user\.name|user\.email/i.test(msg)) {
+          throw new WorkspaceError('Failed to commit worktree changes: configure git user.name/user.email.');
+        }
+        throw new WorkspaceError(`Failed to commit worktree changes: ${msg}`);
       }
-      if (applyRes.status !== 0) {
-        throw new WorkspaceError(`Failed to apply worktree patch: ${applyRes.stderr}`);
+
+      const { stdout: wtShaOut } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: ws.path });
+      const worktreeCommitSha = wtShaOut.trim();
+
+      try {
+        await execFileAsync('git', ['cherry-pick', '-x', worktreeCommitSha], { cwd: repoPath });
+      } catch (err) {
+        let conflicted: string[] = [];
+        try {
+          const { stdout: uOut } = await execFileAsync(
+            'git',
+            ['diff', '--name-only', '--diff-filter=U'],
+            { cwd: repoPath }
+          );
+          conflicted = uOut
+            .split(/\r?\n/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+        } catch {
+          // Ignore diff error
+        }
+        await execFileAsync('git', ['cherry-pick', '--abort'], { cwd: repoPath }).catch(() => {});
+        const detail =
+          conflicted.length > 0
+            ? `conflicted file(s): ${conflicted.join(', ')}`
+            : err instanceof Error
+              ? err.message
+              : String(err);
+        throw new WorkspaceError(`Failed to land worktree changes cleanly (${detail}).`);
       }
+
       let commitSha: string | undefined;
       if (options.commitMessage) {
-        await execFileAsync('git', ['add', '-A'], { cwd: repoPath });
-        await execFileAsync('git', ['commit', '-m', options.commitMessage], { cwd: repoPath });
         const { stdout: revOut } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: repoPath });
         commitSha = revOut.trim();
+        this.db
+          .prepare(`UPDATE workspaces SET land_commit_sha = ? WHERE id = ?`)
+          .run(commitSha, workspaceId);
+      } else {
+        await execFileAsync('git', ['reset', '--soft', 'HEAD~1'], { cwd: repoPath });
       }
 
       if (options.cleanup !== false) {

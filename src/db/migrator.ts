@@ -193,6 +193,13 @@ export const INITIAL_MIGRATIONS: Migration[] = [
       ALTER TABLE runs ADD COLUMN heartbeat_at TEXT;
     `,
   },
+  {
+    id: 7,
+    name: '007_workspaces_land_commit_sha',
+    upSql: `
+      ALTER TABLE workspaces ADD COLUMN land_commit_sha TEXT;
+    `,
+  },
 ];
 
 export function runMigrations(

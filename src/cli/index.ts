@@ -27,6 +27,7 @@ import {
   handleStop,
   handleTask,
   handleUi,
+  handleUndo,
   handleVerify,
   handleWorkflow,
   handleWorkspaceOp,
@@ -59,7 +60,8 @@ Tasks & Execution:
 
 Worktrees & Safety:
   diff <runId>                         Inspect git diff inside run's worktree
-  land <runId> [--force]               Apply worktree changes to repo and clean up
+  land <runId> [--force] [--commit]    Apply worktree changes to repo and clean up
+  undo <runId>                         Revert a landed commit for a run
   discard <runId>                      Discard worktree changes and clean up
   approve list|accept|deny             Manage pending policy approvals
 
@@ -237,6 +239,8 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<nu
         return await handleWorkspaceOp(ctx, 'diff');
       case 'land':
         return await handleWorkspaceOp(ctx, 'land');
+      case 'undo':
+        return await handleUndo(ctx);
       case 'discard':
         return await handleWorkspaceOp(ctx, 'discard');
       case 'approve':

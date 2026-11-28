@@ -129,6 +129,7 @@ export interface WorkspaceRecord {
   branch_name: string | null;
   base_commit: string | null;
   status: 'active' | 'cleaned' | 'orphaned';
+  land_commit_sha?: string | null;
   created_at: string;
 }
 

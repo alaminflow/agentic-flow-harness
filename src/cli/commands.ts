@@ -490,13 +490,57 @@ export async function handleWorkspaceOp(
     const commitMessage = commit ? `feat(afh): ${task?.title ?? run.id.slice(0, 8)}` : undefined;
     const res = await wsMgr.landWorktree(ws.id, proj.root_path, { force, commitMessage });
     if (ctx.json) outJson(res);
-    else process.stdout.write(`${res.message}\n`);
+    else {
+      process.stdout.write(`${res.message}\n`);
+      if (res.commitSha) {
+        process.stdout.write(`Undo: afh undo ${run.id.slice(0, 8)}\n`);
+      }
+    }
     return 0;
   }
 
   await wsMgr.cleanupWorktree(ws.id, proj.root_path);
   if (ctx.json) outJson({ workspaceId: ws.id, status: 'cleaned' });
   else process.stdout.write(`Discarded worktree ${ws.id.slice(0, 8)}\n`);
+  return 0;
+}
+
+export async function handleUndo(ctx: CliContext): Promise<number> {
+  const rawRunId = ctx.args.positionals[1];
+  if (!rawRunId) {
+    process.stderr.write('Usage: afh undo <runId>\n');
+    return 2;
+  }
+
+  const run = findRunByIdOrPrefix(ctx.db, rawRunId);
+  const wsMgr = new WorkspaceManager(ctx.db);
+  const ws = wsMgr.getByRunId(run.id);
+  if (!ws) {
+    process.stderr.write(`No worktree workspace found for run ${run.id.slice(0, 8)}.\n`);
+    return 1;
+  }
+  if (!ws.land_commit_sha) {
+    process.stderr.write(`Run ${run.id.slice(0, 8)} was not landed with a commit (no land_commit_sha recorded).\n`);
+    return 1;
+  }
+
+  const proj = createRepositories(ctx.db).projects.findById(ws.project_id);
+  if (!proj) {
+    process.stderr.write('Associated project not found.\n');
+    return 1;
+  }
+
+  if (await wsMgr.hasUncommittedChanges(proj.root_path)) {
+    process.stderr.write(`Target repository "${proj.root_path}" has uncommitted changes. Commit or stash them before running undo.\n`);
+    return 1;
+  }
+
+  const revertSha = await wsMgr.undoCommit(ws.land_commit_sha, proj.root_path);
+  if (ctx.json) {
+    outJson({ runId: run.id, revertedCommitSha: ws.land_commit_sha, revertSha });
+  } else {
+    process.stdout.write(`Reverted ${ws.land_commit_sha} via commit ${revertSha}\n`);
+  }
   return 0;
 }
 
