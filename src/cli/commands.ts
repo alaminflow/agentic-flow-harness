@@ -187,6 +187,7 @@ export async function handleTask(ctx: CliContext): Promise<number> {
   if (sub === 'list') {
     const projectArg = getStringFlag(ctx.args.flags, 'project');
     const status = getStringFlag(ctx.args.flags, 'status') as TaskStatus | undefined;
+    const includeAll = getBoolFlag(ctx.args.flags, 'all');
     let tasks: TaskRecord[];
     if (projectArg) {
       const proj = resolveProject(ctx.db, ctx.cwd, projectArg);
@@ -195,6 +196,9 @@ export async function handleTask(ctx: CliContext): Promise<number> {
       tasks = (status
         ? ctx.db.prepare('SELECT * FROM tasks WHERE status = ? ORDER BY created_at DESC').all(status)
         : ctx.db.prepare('SELECT * FROM tasks ORDER BY created_at DESC').all()) as unknown as TaskRecord[];
+    }
+    if (!includeAll) {
+      tasks = tasks.filter((t) => t.title !== 'Standalone verification');
     }
     if (ctx.json) {
       outJson(tasks);
@@ -834,6 +838,13 @@ export async function handleAuto(ctx: CliContext): Promise<number> {
   const limit = limitRaw ? Math.max(1, Number(limitRaw)) : 50;
   const parallelRaw = getStringFlag(ctx.args.flags, 'parallel');
   const parallel = parallelRaw ? Math.max(1, Number(parallelRaw)) : 1;
+  const effectiveMode = workspaceMode ?? ctx.config.defaultWorkspaceMode;
+  if (parallel > 1 && effectiveMode === 'in-place') {
+    process.stderr.write(
+      'Parallel execution (--parallel > 1) requires worktree isolation and cannot be used with --in-place.\n'
+    );
+    return 2;
+  }
 
   const adapter = new AdapterRegistry().get(adapterName);
   const taskEngine = new TaskEngine(ctx.db);
@@ -930,16 +941,36 @@ export async function handleAuto(ctx: CliContext): Promise<number> {
     process.off('SIGTERM', onSignal);
   }
 
-  if (autoLand && results.some((r) => r.landed) && !ctx.json) {
-    process.stdout.write(`\nRunning post-land verification on ${proj.root_path}...\n`);
-    await handleVerify(ctx);
+  const projChecks =
+    ctx.config.verificationChecks.length > 0
+      ? ctx.config.verificationChecks
+      : (JSON.parse(proj.profile_json ?? '{}').suggestedChecks ?? []);
+  let postLandFailed = false;
+  if (autoLand && results.some((r) => r.landed) && Array.isArray(projChecks) && projChecks.length > 0) {
+    if (!ctx.json) {
+      process.stdout.write(`\nRunning post-land verification on ${proj.root_path}...\n`);
+    }
+    const verifyCode = await handleVerify(ctx.json ? { ...ctx, json: false } : ctx);
+    if (verifyCode !== 0) {
+      postLandFailed = true;
+      const landedRuns = results.filter((r) => r.landed);
+      process.stderr.write(`POST-LAND VERIFICATION FAILED (exit code ${verifyCode}).\n`);
+      for (const lr of landedRuns) {
+        process.stderr.write(`  Undo: afh undo ${lr.runId.slice(0, 8)}\n`);
+      }
+    }
   }
 
   if (ctx.json) {
-    outJson({ processed: results.length, stopReason, results });
+    outJson({
+      processed: results.length,
+      stopReason,
+      results,
+      ...(postLandFailed ? { postLandVerificationFailed: true } : {}),
+    });
   } else {
     process.stdout.write(`\nAuto queue finished (${results.length} task(s), reason: ${stopReason}).\n`);
   }
 
-  return stopReason.startsWith('task_failed:') ? 1 : 0;
+  return stopReason.startsWith('task_failed:') || postLandFailed ? 1 : 0;
 }
