@@ -27,8 +27,13 @@ const ALLOWED_ENV_RE = /(^|\/)\.env\.(example|sample|template)$/;
 const SECRET_LINE_PATTERNS: Array<{ label: string; re: RegExp }> = [
   { label: 'Private key block', re: /^\+.*-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----/ },
   { label: 'AWS Access Key ID', re: /^\+.*AKIA[0-9A-Z]{16}/ },
-  { label: 'GitHub personal access token', re: /^\+.*ghp_[A-Za-z0-9]{36}/ },
+  { label: 'GitHub token', re: /^\+.*(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{20,})/ },
+  { label: 'GitLab token', re: /^\+.*glpat-[A-Za-z0-9_-]{20,}/ },
+  { label: 'Slack token', re: /^\+.*xox[baprs]-[A-Za-z0-9-]{10,}/ },
+  { label: 'Stripe live key', re: /^\+.*sk_live_[A-Za-z0-9]{16,}/ },
+  { label: 'Google API key', re: /^\+.*AIza[0-9A-Za-z_-]{35}/ },
   { label: 'OpenAI/Anthropic-style API key', re: /^\+.*sk-(?:proj-|ant-)?[A-Za-z0-9_-]{24,}/ },
+  { label: 'Database URL with credentials', re: /^\+.*(?:postgres|mysql|mongodb):\/\/[^:\s]+:[^@\s]+@/ },
 ];
 
 export function scanChangesForSecrets(files: string[], patch: string): string[] {
