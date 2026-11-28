@@ -68,6 +68,7 @@ export interface RunRecord {
   error_message: string | null;
   started_at: string | null;
   finished_at: string | null;
+  heartbeat_at: string | null;
   created_at: string;
 }
 

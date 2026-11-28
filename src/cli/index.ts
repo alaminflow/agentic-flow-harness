@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { AdapterRegistry } from '../adapters/registry.js';
 import { loadConfig, ConfigError } from '../core/config.js';
 import { Logger } from '../core/logger.js';
+import { reconcileDoctor } from '../core/orchestrator.js';
 import { openDatabase } from '../db/connection.js';
 import { runMigrations } from '../db/migrator.js';
 import { getBoolFlag, parseArgs } from './args.js';
@@ -69,7 +70,7 @@ Knowledge, Logs & UI:
   logs [taskId]                          Show recent event logs
   report <runId>                         Print Markdown run report
   status                                 Show system metrics
-  doctor                                 Verify DB, migrations, and installed agent runtimes
+  doctor [--fix]                         Verify DB, migrations, and installed agent runtimes
   audit                                  Audit current repo for AI-harness readiness
   ui [--port 4310]                       Start local web dashboard (127.0.0.1)
   help | version                         Show help or version
@@ -161,6 +162,8 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<nu
     }
 
     if (command === 'doctor') {
+      const fix = getBoolFlag(args.flags, 'fix');
+      const fixActions = fix ? await reconcileDoctor(db, config.homeDir) : undefined;
       const runtimes = await new AdapterRegistry().detectAll();
       if (json) {
         process.stdout.write(
@@ -172,6 +175,7 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<nu
               defaultWorkspaceMode: config.defaultWorkspaceMode,
               newlyAppliedMigrations: applied.length,
               runtimes,
+              ...(fixActions !== undefined ? { fixActions } : {}),
             },
             null,
             2
@@ -188,6 +192,15 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<nu
           process.stdout.write(
             `  runtime ${r.name}: ${r.available ? `available (${r.version ?? 'ok'})` : 'not found'}\n`
           );
+        }
+        if (fixActions !== undefined) {
+          if (fixActions.length === 0) {
+            process.stdout.write('  fix: no stale runs, orphan PIDs, or missing workspaces found.\n');
+          } else {
+            for (const a of fixActions) {
+              process.stdout.write(`  fix [${a.type}]: ${a.detail}\n`);
+            }
+          }
         }
       }
       return 0;

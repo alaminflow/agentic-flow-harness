@@ -354,8 +354,9 @@ export async function handleRunOrQuick(ctx: CliContext, isQuick: boolean): Promi
   }
 
   const controller = new AbortController();
-  const onSigInt = () => controller.abort();
-  process.once('SIGINT', onSigInt);
+  const onSignal = () => controller.abort();
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
 
   try {
     const res = await new Orchestrator(ctx.db).runTask({
@@ -382,7 +383,8 @@ export async function handleRunOrQuick(ctx: CliContext, isQuick: boolean): Promi
     }
     return res.status === 'completed' ? 0 : 1;
   } finally {
-    process.off('SIGINT', onSigInt);
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
   }
 }
 
@@ -795,10 +797,11 @@ export async function handleAuto(ctx: CliContext): Promise<number> {
   const wsMgr = new WorkspaceManager(ctx.db);
 
   const ac = new AbortController();
-  const onSigint = () => {
+  const onSignal = () => {
     ac.abort();
   };
-  process.on('SIGINT', onSigint);
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
 
   const results: Array<{ taskId: string; title: string; runId: string; status: string; landed?: boolean }> = [];
   let stopReason = 'queue_empty';
@@ -879,7 +882,8 @@ export async function handleAuto(ctx: CliContext): Promise<number> {
     }
   }
   } finally {
-    process.off('SIGINT', onSigint);
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
   }
 
   if (autoLand && results.some((r) => r.landed) && !ctx.json) {

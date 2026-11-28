@@ -170,11 +170,18 @@ export class RunRepository {
          SET status = ?,
              error_message = COALESCE(?, error_message),
              started_at = CASE WHEN ? = 'running' AND started_at IS NULL THEN datetime('now') ELSE started_at END,
+             heartbeat_at = CASE WHEN ? = 'running' THEN datetime('now') ELSE heartbeat_at END,
              finished_at = CASE WHEN ? IN ('completed', 'failed', 'cancelled') THEN datetime('now') ELSE finished_at END
          WHERE id = ?`
       )
-      .run(status, errorMessage ?? null, status, status, id);
+      .run(status, errorMessage ?? null, status, status, status, id);
     return this.findById(id);
+  }
+
+  touchHeartbeat(id: string): void {
+    this.db
+      .prepare(`UPDATE runs SET heartbeat_at = datetime('now') WHERE id = ?`)
+      .run(id);
   }
 }
 

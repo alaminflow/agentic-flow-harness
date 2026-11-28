@@ -61,6 +61,34 @@ export class TaskEngine {
     return candidates.find((t) => this.areDependenciesSatisfied(t.id));
   }
 
+  /** Atomically claims a task for execution using a compare-and-swap UPDATE. */
+  claimForRun(taskId: string): boolean {
+    return withTransaction(this.db, () => {
+      const task = this.repos.tasks.findById(taskId);
+      if (!task) {
+        return false;
+      }
+      if (!this.areDependenciesSatisfied(taskId)) {
+        return false;
+      }
+      const r = this.db
+        .prepare(
+          `UPDATE tasks SET status='running', updated_at=datetime('now')
+           WHERE id=? AND status IN ('pending','planned','failed')`
+        )
+        .run(taskId);
+      if (r.changes === 1) {
+        this.repos.events.append(
+          'task.status_changed',
+          { from: task.status, to: 'running', reason: 'Claimed for run' },
+          { taskId }
+        );
+        return true;
+      }
+      return false;
+    });
+  }
+
   transitionStatus(taskId: string, nextStatus: TaskStatus, reason?: string): TaskRecord {
     return withTransaction(this.db, () => {
       const task = this.repos.tasks.findById(taskId);

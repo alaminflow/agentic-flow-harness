@@ -1,7 +1,41 @@
+import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
+
+function killPidFile(pidFile: string): boolean {
+  if (!fs.existsSync(pidFile)) return false;
+  const rawPid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+  let killed = false;
+  if (Number.isInteger(rawPid) && rawPid > 0) {
+    const killPid = (sig: NodeJS.Signals) => {
+      if (process.platform !== 'win32') {
+        try {
+          process.kill(-rawPid, sig);
+          return true;
+        } catch {
+          // Fall back to direct PID
+        }
+      }
+      try {
+        process.kill(rawPid, sig);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    killed = killPid('SIGTERM');
+    if (killed) {
+      setTimeout(() => killPid('SIGKILL'), 2000).unref();
+    }
+  }
+  fs.rmSync(pidFile, { force: true });
+  return killed;
+}
 import type { AgentAdapter } from '../adapters/types.js';
 import { createRepositories } from '../db/repositories.js';
 import type { CheckpointRecord, ProjectRecord, TaskRecord } from '../db/types.js';
@@ -108,15 +142,18 @@ export class Orchestrator {
     if (!task) {
       throw new Error(`Task "${options.taskId}" not found.`);
     }
-    if (task.status === 'running') {
-      throw new Error(`Task "${options.taskId}" is already running.`);
-    }
     const project = this.repos.projects.findById(task.project_id);
     if (!project) {
       throw new Error(`Project "${task.project_id}" not found.`);
     }
+    if (!this.taskEngine.claimForRun(options.taskId)) {
+      throw new Error(
+        `Task "${options.taskId}" is already running or cannot be claimed (status: ${task.status}).`
+      );
+    }
+    const claimedTask = this.taskEngine.getTask(options.taskId) ?? { ...task, status: 'running' as const };
 
-    return this.executeLoop(task, project, options, 1, '');
+    return this.executeLoop(claimedTask, project, options, 1, '');
   }
 
   /** Resumes a failed or paused run from its last checkpoint and existing workspace. */
@@ -136,6 +173,12 @@ export class Orchestrator {
 
     const project = this.repos.projects.findById(task.project_id);
     if (!project) throw new Error(`Project "${task.project_id}" not found.`);
+    if (!this.taskEngine.claimForRun(task.id)) {
+      throw new Error(
+        `Task "${task.id}" is already running or cannot be claimed for resume (status: ${task.status}).`
+      );
+    }
+    const claimedTask = this.taskEngine.getTask(task.id) ?? { ...task, status: 'running' as const };
 
     const wsMgr = new WorkspaceManager(this.db, overrides?.worktreeBaseDir);
     const existingWs = wsMgr.getByRunId(runId);
@@ -149,7 +192,7 @@ export class Orchestrator {
     const prevFeedback = prevRun.error_message || (lastCheckpoint ? `Resumed after checkpoint: ${lastCheckpoint.step_name}` : '');
 
     return this.executeLoop(
-      task,
+      claimedTask,
       project,
       {
         taskId: task.id,
@@ -170,29 +213,7 @@ export class Orchestrator {
 
     const resolvedHome = homeDir ?? loadConfig(process.env).homeDir;
     const pidFile = path.join(resolvedHome, 'pids', `${runId}.pid`);
-    if (fs.existsSync(pidFile)) {
-      const rawPid = Number(fs.readFileSync(pidFile, 'utf8').trim());
-      if (Number.isInteger(rawPid) && rawPid > 0) {
-        const killPid = (sig: NodeJS.Signals) => {
-          if (process.platform !== 'win32') {
-            try {
-              process.kill(-rawPid, sig);
-              return;
-            } catch {
-              // Fall back to direct PID
-            }
-          }
-          try {
-            process.kill(rawPid, sig);
-          } catch {
-            // Already exited
-          }
-        };
-        killPid('SIGTERM');
-        setTimeout(() => killPid('SIGKILL'), 2000).unref();
-      }
-      fs.rmSync(pidFile, { force: true });
-    }
+    killPidFile(pidFile);
 
     const sessions = this.repos.sessions.listByRun(runId);
     for (const s of sessions) {
@@ -255,11 +276,14 @@ export class Orchestrator {
     let lastOutput = '';
     let lastChecks: CheckEvidence[] = [];
     let externalSessionId = initialExternalSessionId;
+    let currentAttempt = startAttempt;
 
-    for (let attempt = startAttempt; attempt <= maxAttempts; attempt++) {
-      const run = this.repos.runs.create(task.id, options.adapter.name);
-      lastRunId = run.id;
-      this.repos.runs.updateStatus(run.id, 'running');
+    try {
+      for (let attempt = startAttempt; attempt <= maxAttempts; attempt++) {
+        currentAttempt = attempt;
+        const run = this.repos.runs.create(task.id, options.adapter.name);
+        lastRunId = run.id;
+        this.repos.runs.updateStatus(run.id, 'running');
 
       // Set up isolated git worktree on first attempt if in worktree mode inside a git repo
       if (
@@ -319,6 +343,14 @@ export class Orchestrator {
       const pidDir = path.join(homeDir, 'pids');
       const pidFile = path.join(pidDir, `${run.id}.pid`);
       let execResult;
+      const heartbeatTimer = setInterval(() => {
+        try {
+          this.repos.runs.touchHeartbeat(run.id);
+        } catch {
+          // Ignore if DB closed
+        }
+      }, 15_000);
+      heartbeatTimer.unref?.();
       try {
         execResult = await options.adapter.executeTask({
           sessionId: session.id,
@@ -337,6 +369,7 @@ export class Orchestrator {
           },
         });
       } finally {
+        clearInterval(heartbeatTimer);
         fs.rmSync(pidFile, { force: true });
       }
 
@@ -525,6 +558,32 @@ export class Orchestrator {
       reportPath: report.path,
       changedFiles,
     };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!lastRunId) {
+        const fallbackRun = this.repos.runs.create(task.id, options.adapter.name);
+        lastRunId = fallbackRun.id;
+      }
+      this.repos.runs.updateStatus(lastRunId, 'failed', msg);
+      const currentTask = this.taskEngine.getTask(task.id);
+      if (currentTask && currentTask.status !== 'failed' && currentTask.status !== 'completed' && currentTask.status !== 'cancelled') {
+        try {
+          this.taskEngine.transitionStatus(task.id, 'failed', msg);
+        } catch {
+          // Guard against invalid transition if already terminal
+        }
+      }
+      this.repos.events.append('run.crashed', { error: msg }, { taskId: task.id, runId: lastRunId });
+      fs.rmSync(path.join(homeDir, 'pids', `${lastRunId}.pid`), { force: true });
+      return {
+        taskId: task.id,
+        runId: lastRunId,
+        attempts: currentAttempt,
+        status: 'failed',
+        summary: `Run crashed: ${msg}`,
+        ...(workspaceId ? { workspaceId } : {}),
+      };
+    }
   }
 
   private buildSanitizedEnv(): NodeJS.ProcessEnv {
@@ -699,4 +758,108 @@ export class Orchestrator {
       )
       .run(crypto.randomUUID(), runId, stepName, JSON.stringify(state));
   }
+}
+
+export interface DoctorFixAction {
+  type: 'stale_run' | 'stale_pid' | 'worktree_prune' | 'workspace_cleaned';
+  detail: string;
+  runId?: string;
+  taskId?: string;
+  projectId?: string;
+  workspaceId?: string;
+  path?: string;
+}
+
+export async function reconcileDoctor(
+  db: DatabaseSync,
+  homeDir: string
+): Promise<DoctorFixAction[]> {
+  const actions: DoctorFixAction[] = [];
+  const repos = createRepositories(db);
+  const taskEngine = new TaskEngine(db);
+  const pidDir = path.join(homeDir, 'pids');
+
+  // 1. Reconcile stale running runs (heartbeat_at NULL or older than 90s)
+  const staleRuns = db
+    .prepare(
+      `SELECT id, task_id FROM runs
+       WHERE status = 'running'
+         AND (heartbeat_at IS NULL OR heartbeat_at < datetime('now', '-90 seconds'))`
+    )
+    .all() as Array<{ id: string; task_id: string }>;
+
+  for (const run of staleRuns) {
+    const pidFile = path.join(pidDir, `${run.id}.pid`);
+    const killed = killPidFile(pidFile);
+    repos.runs.updateStatus(run.id, 'failed', 'stale run reconciled');
+    const task = taskEngine.getTask(run.task_id);
+    if (task && task.status !== 'completed' && task.status !== 'cancelled' && task.status !== 'failed') {
+      try {
+        taskEngine.transitionStatus(task.id, 'failed', 'stale run reconciled');
+      } catch {
+        // Ignore if transition is invalid
+      }
+    }
+    actions.push({
+      type: 'stale_run',
+      runId: run.id,
+      taskId: run.task_id,
+      detail: `stale run reconciled${killed ? ' (killed PID)' : ''}`,
+    });
+  }
+
+  // 2. Delete PID files whose runs are terminal or missing
+  if (fs.existsSync(pidDir)) {
+    for (const entry of fs.readdirSync(pidDir)) {
+      if (!entry.endsWith('.pid')) continue;
+      const runId = entry.slice(0, -4);
+      const run = repos.runs.findById(runId);
+      if (!run || run.status === 'completed' || run.status === 'failed' || run.status === 'cancelled') {
+        const pidFile = path.join(pidDir, entry);
+        fs.rmSync(pidFile, { force: true });
+        actions.push({
+          type: 'stale_pid',
+          runId,
+          path: pidFile,
+          detail: `removed terminal/orphan PID file ${entry}`,
+        });
+      }
+    }
+  }
+
+  // 3. Run git worktree prune in each registered project
+  for (const proj of repos.projects.list()) {
+    if (fs.existsSync(path.join(proj.root_path, '.git'))) {
+      try {
+        await execFileAsync('git', ['worktree', 'prune'], { cwd: proj.root_path });
+        actions.push({
+          type: 'worktree_prune',
+          projectId: proj.id,
+          path: proj.root_path,
+          detail: `ran git worktree prune in ${proj.root_path}`,
+        });
+      } catch {
+        // Ignore git prune failures
+      }
+    }
+  }
+
+  // 4. Mark workspaces.status='cleaned' for rows whose path no longer exists
+  const activeWorkspaces = db
+    .prepare(`SELECT id, path FROM workspaces WHERE status != 'cleaned'`)
+    .all() as Array<{ id: string; path: string }>;
+
+  for (const ws of activeWorkspaces) {
+    if (!fs.existsSync(ws.path)) {
+      db.prepare(`UPDATE workspaces SET status = 'cleaned' WHERE id = ?`).run(ws.id);
+      actions.push({
+        type: 'workspace_cleaned',
+        workspaceId: ws.id,
+        path: ws.path,
+        detail: `marked missing workspace ${ws.id.slice(0, 8)} as cleaned`,
+      });
+    }
+  }
+
+  return actions;
 }

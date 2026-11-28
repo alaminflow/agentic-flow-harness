@@ -186,6 +186,13 @@ export const INITIAL_MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_events_run_id ON events(run_id);
     `,
   },
+  {
+    id: 6,
+    name: '006_runs_heartbeat',
+    upSql: `
+      ALTER TABLE runs ADD COLUMN heartbeat_at TEXT;
+    `,
+  },
 ];
 
 export function runMigrations(
