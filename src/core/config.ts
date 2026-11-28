@@ -7,8 +7,10 @@ import type { VerificationCheck } from '../verification/verifier.js';
 export type AdapterName = 'opencode' | 'claude' | 'agy' | 'mock';
 export type WorkspaceMode = 'worktree' | 'in-place';
 
+export type WorkspaceSetupCommand = string | { command: string; args?: string[] };
+
 export interface WorkspaceSetupConfig {
-  commands?: string[];
+  commands?: WorkspaceSetupCommand[];
   copyFiles?: string[];
 }
 

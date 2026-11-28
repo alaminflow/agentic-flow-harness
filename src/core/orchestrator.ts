@@ -7,6 +7,50 @@ import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 
+export function tokenizeCommand(input: string): string[] {
+  const tokens: string[] = [];
+  let current = '';
+  let quote: "'" | '"' | null = null;
+  let inToken = false;
+
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i]!;
+    if (quote) {
+      if (ch === '\\' && quote === '"' && i + 1 < input.length) {
+        current += input[++i];
+      } else if (ch === quote) {
+        quote = null;
+      } else {
+        current += ch;
+      }
+      inToken = true;
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+      inToken = true;
+    } else if (ch === '\\' && i + 1 < input.length) {
+      current += input[++i];
+      inToken = true;
+    } else if (/\s/.test(ch)) {
+      if (inToken) {
+        tokens.push(current);
+        current = '';
+        inToken = false;
+      }
+    } else {
+      current += ch;
+      inToken = true;
+    }
+  }
+
+  if (quote !== null) {
+    throw new Error(`Unterminated quote in command: ${input}`);
+  }
+  if (inToken) {
+    tokens.push(current);
+  }
+  return tokens;
+}
+
 function killPidFile(pidFile: string): boolean {
   if (!fs.existsSync(pidFile)) return false;
   const rawPid = Number(fs.readFileSync(pidFile, 'utf8').trim());
@@ -39,7 +83,7 @@ function killPidFile(pidFile: string): boolean {
 import type { AgentAdapter } from '../adapters/types.js';
 import { createRepositories } from '../db/repositories.js';
 import type { CheckpointRecord, ProjectRecord, TaskRecord } from '../db/types.js';
-import { loadConfig, type WorkspaceMode } from './config.js';
+import { loadConfig, type WorkspaceMode, type WorkspaceSetupConfig } from './config.js';
 import { retrieveContext } from './context-engine.js';
 import { MemoryStore } from './memory-store.js';
 import { buildExecutionPrompt } from './prompt-builder.js';
@@ -295,7 +339,7 @@ export class Orchestrator {
         const ws = await wsMgr.createWorktree(project.id, project.root_path, branchName, run.id);
         workspaceId = ws.id;
         workingDir = ws.path;
-        await this.bootstrapWorktree(project.root_path, ws.path, cfg.workspaceSetup);
+        await this.bootstrapWorktree(project.root_path, ws.path, cfg.workspaceSetup, options.onOutput);
       } else if (workspaceId) {
         const existing = wsMgr.getById(workspaceId);
         if (existing && fs.existsSync(existing.path)) {
@@ -650,7 +694,8 @@ export class Orchestrator {
   async bootstrapWorktree(
     repoPath: string,
     wsPath: string,
-    setup?: { commands?: string[]; copyFiles?: string[] }
+    setup?: WorkspaceSetupConfig,
+    onOutput?: (chunk: string) => void
   ): Promise<void> {
     if (!setup) return;
     const resolvedRepo = path.resolve(repoPath);
@@ -669,13 +714,36 @@ export class Orchestrator {
         fs.copyFileSync(src, dest);
       }
     }
-    const { execFile } = await import('node:child_process');
-    const { promisify } = await import('node:util');
-    const execFileAsync = promisify(execFile);
-    for (const cmd of setup.commands ?? []) {
-      const parts = cmd.trim().split(/\s+/);
-      if (parts.length === 0 || !parts[0]) continue;
-      await execFileAsync(parts[0], parts.slice(1), { cwd: wsPath, timeout: 300_000 });
+    for (const entry of setup.commands ?? []) {
+      let command: string;
+      let args: string[];
+      if (typeof entry === 'string') {
+        const parts = tokenizeCommand(entry);
+        if (parts.length === 0 || !parts[0]) continue;
+        command = parts[0];
+        args = parts.slice(1);
+      } else {
+        if (!entry.command) continue;
+        command = entry.command;
+        args = entry.args ?? [];
+      }
+      const display = [command, ...args].join(' ');
+      onOutput?.(`[bootstrap] running: ${display}\n`);
+      try {
+        await execFileAsync(command, args, { cwd: wsPath, timeout: 300_000 });
+      } catch (err: unknown) {
+        const execErr = err as { stdout?: string; stderr?: string; message?: string };
+        const stderrTail = (execErr.stderr ?? '').trim().slice(-2000);
+        const stdoutTail = (execErr.stdout ?? '').trim().slice(-2000);
+        const detail = [
+          execErr.message ?? 'Command failed',
+          stderrTail ? `stderr: ${stderrTail}` : '',
+          stdoutTail ? `stdout: ${stdoutTail}` : '',
+        ]
+          .filter(Boolean)
+          .join(' | ');
+        throw new Error(`Bootstrap command "${display}" failed: ${detail}`);
+      }
     }
   }
 
