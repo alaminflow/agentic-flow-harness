@@ -64,12 +64,27 @@ export function buildExecutionPrompt(input: PromptBuildInput): string {
     sections.push(`## Available MCP Servers\n${mcpText}`);
   }
 
-  const approvedMemories = (input.memories ?? []).filter((m) => m.approved === 1);
+  const MAX_MEMORY_CHARS = 4096;
+  const seenMem = new Set<string>();
+  const approvedMemories = (input.memories ?? []).filter((m) => {
+    if (m.approved !== 1) return false;
+    const key = m.content.trim().toLowerCase();
+    if (seenMem.has(key)) return false;
+    seenMem.add(key);
+    return true;
+  });
   if (approvedMemories.length > 0) {
-    const memLines = approvedMemories
-      .map((m) => `- [${m.kind}] ${m.content} (source: ${m.provenance})`)
-      .join('\n');
-    sections.push(`## Approved Project Knowledge & Conventions\n${memLines}`);
+    const memLines: string[] = [];
+    let memChars = 0;
+    for (const m of approvedMemories) {
+      const line = `- [${m.kind}] ${m.content} (source: ${m.provenance})`;
+      if (memChars + line.length > MAX_MEMORY_CHARS) break;
+      memLines.push(line);
+      memChars += line.length + 1;
+    }
+    if (memLines.length > 0) {
+      sections.push(`## Approved Project Knowledge & Conventions\n${memLines.join('\n')}`);
+    }
   }
 
   const contextText = formatContextForPrompt(input.context);

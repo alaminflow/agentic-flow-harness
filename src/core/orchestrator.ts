@@ -403,7 +403,9 @@ export class Orchestrator {
         if (!verResult.passed) {
           const touched = workspaceId ? await this.collectChangedList(wsMgr, workspaceId) : [];
           const touchedNote = touched.length > 0 ? `\nChanged files:\n${touched.slice(0, 20).map((f) => `- ${f}`).join('\n')}` : '';
-          lastFeedback = `${verResult.feedback}${touchedNote}`;
+          const tailLines = verResult.feedback.split('\n').slice(-100).join('\n');
+          const cappedFeedback = tailLines.length > 6000 ? tailLines.slice(-6000) : tailLines;
+          lastFeedback = `${cappedFeedback}${touchedNote}`;
           repairMode = true;
           this.repos.runs.updateStatus(run.id, 'failed', lastFeedback);
           if (attempt < maxAttempts) {
