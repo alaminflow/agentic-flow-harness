@@ -53,7 +53,8 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   }
 
   buildArgs(request: AgentExecutionRequest): string[] {
-    const args = ['-p', request.prompt, '--output-format', 'json', '--permission-mode', 'acceptEdits'];
+    const permissionMode = request.readOnly ? 'plan' : 'acceptEdits';
+    const args = ['-p', request.prompt, '--output-format', 'json', '--permission-mode', permissionMode];
     if (request.model) {
       args.push('--model', request.model);
     }

@@ -73,6 +73,7 @@ export class OpenCodeAdapter implements AgentAdapter {
   }
 
   buildArgs(request: AgentExecutionRequest): string[] {
+    // Note: opencode `run` CLI has no read-only permission flag; request.readOnly is not enforced by CLI flags.
     const args = ['run', '--format', 'json', '--archived'];
     if (request.model) {
       args.push('--model', request.model);

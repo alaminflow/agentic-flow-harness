@@ -468,6 +468,7 @@ export class Orchestrator {
               workingDirectory: workingDir,
               model: options.model ?? cfg.defaultModel,
               isolatedWorkspace: false,
+              readOnly: true,
               timeoutMs: Math.min(options.timeoutMs ?? 300_000, 300_000),
               signal: options.signal,
               env: this.buildSanitizedEnv(options.adapter.name, cfg.extraEnvKeys),
