@@ -387,6 +387,46 @@ export class Orchestrator {
       const pidDir = path.join(homeDir, 'pids');
       const pidFile = path.join(pidDir, `${run.id}.pid`);
       let execResult;
+      let outputBuffer = '';
+      let outputTimer: NodeJS.Timeout | undefined;
+      const flushOutput = () => {
+        if (!outputBuffer) return;
+        const chunk = outputBuffer;
+        outputBuffer = '';
+        try {
+          this.repos.events.append('run.output', { chunk }, { taskId: task.id, runId: run.id });
+          this.db
+            .prepare(
+              `DELETE FROM events
+               WHERE run_id = ? AND event_type = 'run.output'
+                 AND id NOT IN (
+                   SELECT id FROM events
+                   WHERE run_id = ? AND event_type = 'run.output'
+                   ORDER BY id DESC LIMIT 500
+                 )`
+            )
+            .run(run.id, run.id);
+        } catch {
+          // Ignore if DB closed
+        }
+      };
+      const wrappedOnOutput = (chunk: string) => {
+        options.onOutput?.(chunk);
+        outputBuffer += chunk;
+        if (outputBuffer.length >= 4096) {
+          if (outputTimer) {
+            clearTimeout(outputTimer);
+            outputTimer = undefined;
+          }
+          flushOutput();
+        } else if (!outputTimer) {
+          outputTimer = setTimeout(() => {
+            outputTimer = undefined;
+            flushOutput();
+          }, 250);
+          outputTimer.unref?.();
+        }
+      };
       const heartbeatTimer = setInterval(() => {
         try {
           this.repos.runs.touchHeartbeat(run.id);
@@ -405,7 +445,7 @@ export class Orchestrator {
           isolatedWorkspace: Boolean(workspaceId),
           timeoutMs: options.timeoutMs ?? cfg.defaultTimeoutMs,
           signal: options.signal,
-          onOutput: options.onOutput,
+          onOutput: wrappedOnOutput,
           env: this.buildSanitizedEnv(options.adapter.name, cfg.extraEnvKeys),
           onSpawn: (pid) => {
             fs.mkdirSync(pidDir, { recursive: true });
@@ -413,6 +453,8 @@ export class Orchestrator {
           },
         });
       } finally {
+        if (outputTimer) clearTimeout(outputTimer);
+        flushOutput();
         clearInterval(heartbeatTimer);
         fs.rmSync(pidFile, { force: true });
       }

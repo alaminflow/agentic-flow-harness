@@ -729,7 +729,7 @@ export async function handleStatus(ctx: CliContext): Promise<number> {
 
 export async function handleUi(ctx: CliContext): Promise<number> {
   const port = Number(getStringFlag(ctx.args.flags, 'port') ?? ctx.config.uiPort);
-  const server = createUiServer(ctx.db);
+  const server = createUiServer(ctx.db, { homeDir: ctx.config.homeDir });
   await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve));
   process.stdout.write(`AFH Dashboard running at http://127.0.0.1:${port} (Press Ctrl+C to stop)\n`);
 

@@ -94,6 +94,8 @@ export function renderDashboardHtml(): string {
       <div id="runs"></div>
       <div id="run-detail" style="margin-top:16px; display:none;">
         <h2>Run Inspector</h2>
+        <h3>Live Output</h3>
+        <pre id="run-terminal" style="background:#0a0e14;color:#d6e2f0;max-height:260px;overflow:auto;"></pre>
         <pre id="run-detail-json"></pre>
       </div>
     </section>
@@ -115,10 +117,38 @@ export function renderDashboardHtml(): string {
       });
       refreshAll();
     }
+    let activeEventSource = null;
     async function inspectRun(id) {
+      if (activeEventSource) {
+        activeEventSource.close();
+        activeEventSource = null;
+      }
       const data = await api('/api/runs/' + id);
       document.getElementById('run-detail').style.display = 'block';
       document.getElementById('run-detail-json').textContent = JSON.stringify(data, null, 2);
+      const term = document.getElementById('run-terminal');
+      term.textContent = (data.events || [])
+        .filter(e => e.event_type === 'run.output')
+        .map(e => { try { return JSON.parse(e.payload_json).chunk || ''; } catch { return ''; } })
+        .join('');
+      if (typeof EventSource !== 'undefined') {
+        activeEventSource = new EventSource('/api/runs/' + id + '/stream');
+        activeEventSource.onmessage = (msg) => {
+          try {
+            const ev = JSON.parse(msg.data);
+            if (ev.event_type === 'run.output') {
+              const p = JSON.parse(ev.payload_json);
+              if (p.chunk) {
+                term.textContent += p.chunk;
+                term.scrollTop = term.scrollHeight;
+              }
+            }
+          } catch {}
+        };
+        activeEventSource.addEventListener('done', () => {
+          if (activeEventSource) { activeEventSource.close(); activeEventSource = null; }
+        });
+      }
     }
     async function refreshAll() {
       const [status, projects, tasks, runs, approvals] = await Promise.all([

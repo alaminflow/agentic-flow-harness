@@ -56,7 +56,7 @@ function isAllowedOrigin(origin: string | undefined): boolean {
   }
 }
 
-export function createUiServer(db: DatabaseSync): http.Server {
+export function createUiServer(db: DatabaseSync, opts?: { homeDir?: string }): http.Server {
   const metrics = new MetricsCollector(db);
   const registry = new ProjectRegistry(db);
   const taskEngine = new TaskEngine(db);
@@ -161,14 +161,16 @@ export function createUiServer(db: DatabaseSync): http.Server {
           'Cache-Control': 'no-cache',
           Connection: 'keep-alive',
         });
-        let lastEventId = 0;
+        const rawLastId = req.headers['last-event-id'];
+        const parsedLastId = typeof rawLastId === 'string' ? Number(rawLastId) : 0;
+        let lastEventId = Number.isFinite(parsedLastId) && parsedLastId > 0 ? parsedLastId : 0;
         const push = () => {
           const events = db
             .prepare('SELECT * FROM events WHERE run_id = ? AND id > ? ORDER BY id ASC')
             .all(runId, lastEventId) as Array<{ id: number }>;
           for (const ev of events) {
             lastEventId = ev.id;
-            res.write(`data: ${JSON.stringify(ev)}\n\n`);
+            res.write(`id: ${ev.id}\ndata: ${JSON.stringify(ev)}\n\n`);
           }
           const latest = repos.runs.findById(runId);
           if (!latest || ['completed', 'failed', 'cancelled'].includes(latest.status)) {
@@ -186,7 +188,7 @@ export function createUiServer(db: DatabaseSync): http.Server {
       const stopMatch = pathname.match(/^\/api\/runs\/([^/]+)\/stop$/);
       if (method === 'POST' && stopMatch) {
         const runId = stopMatch[1]!;
-        await new Orchestrator(db).stopRun(runId);
+        await new Orchestrator(db).stopRun(runId, undefined, opts?.homeDir);
         sendJson(res, 200, { stopped: true, runId });
         return;
       }
