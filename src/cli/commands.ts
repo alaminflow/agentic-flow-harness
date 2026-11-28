@@ -786,6 +786,8 @@ export async function handleAuto(ctx: CliContext): Promise<number> {
   const autoCommit = autoLand || getBoolFlag(ctx.args.flags, 'commit');
   const limitRaw = getStringFlag(ctx.args.flags, 'limit');
   const limit = limitRaw ? Math.max(1, Number(limitRaw)) : 50;
+  const parallelRaw = getStringFlag(ctx.args.flags, 'parallel');
+  const parallel = parallelRaw ? Math.max(1, Number(parallelRaw)) : 1;
 
   const adapter = new AdapterRegistry().get(adapterName);
   const taskEngine = new TaskEngine(ctx.db);
@@ -802,55 +804,78 @@ export async function handleAuto(ctx: CliContext): Promise<number> {
   let stopReason = 'queue_empty';
 
   try {
-  for (let i = 0; i < limit; i++) {
-    const next = taskEngine.getNextReadyTask(proj.id);
-    if (!next) {
+  for (let i = 0; i < limit; ) {
+    const readyBatch: ReturnType<typeof taskEngine.listTasks> = [];
+    if (parallel > 1) {
+      const candidates = taskEngine
+        .listTasks(proj.id)
+        .filter((t) => (t.status === 'pending' || t.status === 'planned') && taskEngine.areDependenciesSatisfied(t.id));
+      readyBatch.push(...candidates.slice(0, Math.min(parallel, limit - i)));
+    } else {
+      const next = taskEngine.getNextReadyTask(proj.id);
+      if (next) readyBatch.push(next);
+    }
+
+    if (readyBatch.length === 0) {
       stopReason = 'queue_empty';
       break;
     }
 
-    if (!ctx.json) {
-      process.stdout.write(`\n=== [${i + 1}] Running ${next.id.slice(0, 8)}: ${next.title} ===\n`);
-    }
-
     const review = Boolean(ctx.args.flags['review']);
-    const res = await orchestrator.runTask({
-      taskId: next.id,
-      adapter,
-      model,
-      workspaceMode,
-      homeDir: ctx.config.homeDir,
-      review,
-      signal: ac.signal,
-      onOutput: ctx.json ? undefined : (chunk) => process.stdout.write(chunk),
-    });
+    const waveResults = await Promise.all(
+      readyBatch.map(async (t, idx) => {
+        if (!ctx.json) {
+          process.stdout.write(`\n=== [${i + idx + 1}] Running ${t.id.slice(0, 8)}: ${t.title} ===\n`);
+        }
+        const res = await orchestrator.runTask({
+          taskId: t.id,
+          adapter,
+          model,
+          workspaceMode,
+          homeDir: ctx.config.homeDir,
+          review,
+          signal: ac.signal,
+          onOutput: ctx.json || parallel > 1 ? undefined : (chunk) => process.stdout.write(chunk),
+        });
+        return { task: t, res };
+      })
+    );
 
-    let landed = false;
-    if (res.status === 'completed' && autoLand && res.workspaceId) {
-      const commitMessage = autoCommit ? `feat(afh): ${next.title}` : undefined;
-      const landRes = await wsMgr.landWorktree(res.workspaceId, proj.root_path, {
-        commitMessage,
+    let failedTaskId: string | undefined;
+    for (const { task: t, res } of waveResults) {
+      let landed = false;
+      if (res.status === 'completed' && autoLand && res.workspaceId) {
+        const commitMessage = autoCommit ? `feat(afh): ${t.title}` : undefined;
+        const landRes = await wsMgr.landWorktree(res.workspaceId, proj.root_path, {
+          commitMessage,
+        });
+        landed = landRes.applied;
+        if (!ctx.json) {
+          process.stdout.write(`Landed (${t.id.slice(0, 8)}): ${landRes.message}\n`);
+        }
+      }
+
+      results.push({
+        taskId: t.id,
+        title: t.title,
+        runId: res.runId,
+        status: res.status,
+        ...(autoLand ? { landed } : {}),
       });
-      landed = landRes.applied;
-      if (!ctx.json) {
-        process.stdout.write(`Landed: ${landRes.message}\n`);
+
+      if (res.status !== 'completed' && !failedTaskId) {
+        failedTaskId = t.id.slice(0, 8);
       }
     }
 
-    results.push({
-      taskId: next.id,
-      title: next.title,
-      runId: res.runId,
-      status: res.status,
-      ...(autoLand ? { landed } : {}),
-    });
-
-    if (res.status !== 'completed') {
-      stopReason = `task_failed:${next.id.slice(0, 8)}`;
+    i += readyBatch.length;
+    if (failedTaskId) {
+      stopReason = `task_failed:${failedTaskId}`;
       break;
     }
-    if (i + 1 === limit) {
+    if (i >= limit) {
       stopReason = 'limit_reached';
+      break;
     }
   }
   } finally {
