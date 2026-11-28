@@ -108,6 +108,35 @@ export function registerDefaultWorkflows(registry: WorkflowRegistry): void {
       description: 'Update documentation',
       requiredSkills: ['agency-codebase-onboarding-engineer'],
     },
+    {
+      name: 'devops',
+      version: '1.0.0',
+      taskType: 'devops',
+      description: 'Configure CI/CD pipelines, Docker containers, and cloud infrastructure',
+      requiredSkills: [
+        'agency-devops-automator',
+        'agency-cloud-security-architect',
+        'agency-software-architect',
+      ],
+    },
+    {
+      name: 'deployment',
+      version: '1.0.0',
+      taskType: 'deployment',
+      description: 'Deploy application to cloud environments with env config and rollback safety',
+      requiredSkills: ['agency-devops-automator', 'agency-cloud-security-architect'],
+    },
+    {
+      name: 'post-deployment',
+      version: '1.0.0',
+      taskType: 'post-deployment',
+      description: 'Run post-deploy smoke tests, health checks, monitoring, and verification',
+      requiredSkills: [
+        'agency-devops-automator',
+        'agency-api-tester',
+        'agency-application-security-engineer',
+      ],
+    },
   ];
   for (const wf of defaults) {
     registry.registerWorkflow(wf);

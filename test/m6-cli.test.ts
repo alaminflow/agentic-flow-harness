@@ -78,7 +78,7 @@ describe('Milestone 6: Daily-Driver CLI End-to-End', () => {
 
       // 8. workflow & approve list
       const wfOut = await run(['workflow', 'list', '--json']);
-      assert.equal(JSON.parse(wfOut.stdout).workflows.length, 7);
+      assert.equal(JSON.parse(wfOut.stdout).workflows.length, 10);
       const appOut = await run(['approve', 'list', '--json']);
       assert.deepEqual(JSON.parse(appOut.stdout), []);
     } finally {

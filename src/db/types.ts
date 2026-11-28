@@ -8,6 +8,9 @@ export type TaskType =
   | 'research'
   | 'analysis'
   | 'maintenance'
+  | 'devops'
+  | 'deployment'
+  | 'post-deployment'
   | 'general';
 
 export type TaskStatus =

@@ -11,6 +11,7 @@ export interface PromptBuildInput {
   workflow?: WorkflowDefinition;
   skills?: SkillDefinition[];
   mcpServers?: Array<{ name: string; description?: string }>;
+  repoInstructions?: string;
   previousFeedback?: string;
 }
 
@@ -37,6 +38,10 @@ export function buildExecutionPrompt(input: PromptBuildInput): string {
 
   if (input.project.profile_json) {
     sections.push(`## Project Profile (${input.project.name})\n${input.project.profile_json}`);
+  }
+
+  if (input.repoInstructions) {
+    sections.push(`## Repository Instructions (AGENTS.md / CLAUDE.md)\n${input.repoInstructions}`);
   }
 
   if (input.workflow) {

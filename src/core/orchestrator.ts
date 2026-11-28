@@ -31,6 +31,7 @@ export interface OrchestrateOptions {
   worktreeBaseDir?: string;
   onOutput?: (chunk: string) => void;
   signal?: AbortSignal;
+  review?: boolean;
 }
 
 export interface PlanResult {
@@ -207,9 +208,12 @@ export class Orchestrator {
     const wfReg = new WorkflowRegistry();
     registerDefaultWorkflows(wfReg);
     loadSkillsFromDisk(wfReg, homeDir, project.root_path);
-    const workflow = options.workflowName
-      ? wfReg.getWorkflow(options.workflowName)
-      : wfReg.getWorkflow(task.type);
+    const resolvedWorkflowName =
+      options.workflowName ??
+      (task.type === 'code-review' ? 'review' : task.type);
+    const workflow =
+      wfReg.getWorkflow(resolvedWorkflowName) ??
+      wfReg.listWorkflows().find((w) => w.taskType === task.type);
 
     const wsMgr = new WorkspaceManager(this.db, options.worktreeBaseDir);
     let workspaceId = existingWorkspaceId;
@@ -217,6 +221,7 @@ export class Orchestrator {
 
     const maxAttempts = Math.max(1, task.retry_budget + 1);
     let lastFeedback = initialFeedback;
+    let repairMode = false;
     let lastRunId = '';
     let lastOutput = '';
     let lastChecks: CheckEvidence[] = [];
@@ -247,7 +252,7 @@ export class Orchestrator {
 
       const context = retrieveContext(workingDir, {
         query: `${task.title} ${task.description}`,
-        maxBytes: options.maxContextBytes ?? 24_576,
+        maxBytes: repairMode ? 4_096 : (options.maxContextBytes ?? 24_576),
       });
 
       this.saveCheckpoint(run.id, `attempt_${attempt}_context_assembled`, {
@@ -257,10 +262,15 @@ export class Orchestrator {
       });
 
       const memories = this.memoryStore.search('', project.id);
-      const selectedSkills = this.selectSkillsForWorkflow(wfReg, workflow?.requiredSkills ?? []);
+      const selectedSkills = this.selectSkillsForWorkflow(
+        wfReg,
+        workflow?.requiredSkills ?? [],
+        `${task.title} ${task.description} ${task.scope ?? ''}`
+      );
       const mcpServers = new McpRegistry(homeDir, project.root_path)
         .listEnabledServers()
         .map((m) => ({ name: m.name, description: m.config.description }));
+      const repoInstructions = this.loadRepoInstructions(workingDir);
       const prompt = buildExecutionPrompt({
         project,
         task,
@@ -269,6 +279,7 @@ export class Orchestrator {
         workflow,
         skills: selectedSkills,
         mcpServers,
+        repoInstructions,
         previousFeedback: lastFeedback || undefined,
       });
 
@@ -345,7 +356,10 @@ export class Orchestrator {
         });
 
         if (!verResult.passed) {
-          lastFeedback = verResult.feedback;
+          const touched = workspaceId ? await this.collectChangedList(wsMgr, workspaceId) : [];
+          const touchedNote = touched.length > 0 ? `\nChanged files:\n${touched.slice(0, 20).map((f) => `- ${f}`).join('\n')}` : '';
+          lastFeedback = `${verResult.feedback}${touchedNote}`;
+          repairMode = true;
           this.repos.runs.updateStatus(run.id, 'failed', lastFeedback);
           if (attempt < maxAttempts) {
             this.taskEngine.transitionStatus(task.id, 'running', 'Retrying after verification failure');
@@ -354,8 +368,47 @@ export class Orchestrator {
         }
       }
 
+      if (options.review && workspaceId) {
+        const diff = await wsMgr.getDiff(workspaceId).catch(() => '');
+        if (diff.trim().length > 0) {
+          const reviewPrompt = [
+            `# Fresh-Context Code & Integration Review`,
+            `Task: ${task.title}`,
+            task.acceptance_criteria ? `Acceptance Criteria:\n${task.acceptance_criteria}` : '',
+            `Check the diff below for: (1) missing acceptance criteria, (2) frontend/backend route or proxy mismatches, (3) E2E tests mocking first-party routes that should be real.`,
+            `If everything looks good, reply with REVIEW_APPROVED. If there are blocking issues, reply starting with REVIEW_REJECTED: followed by concise fixes needed.`,
+            `## Diff (truncated to 16KB)\n\`\`\`diff\n${diff.slice(0, 16_384)}\n\`\`\``,
+          ].filter(Boolean).join('\n\n');
+          const revSession = await options.adapter.startSession(workingDir);
+          const revResult = await options.adapter.executeTask({
+            sessionId: revSession.id,
+            prompt: reviewPrompt,
+            workingDirectory: workingDir,
+            model: options.model ?? cfg.defaultModel,
+            isolatedWorkspace: Boolean(workspaceId),
+            timeoutMs: Math.min(options.timeoutMs ?? 300_000, 300_000),
+            signal: options.signal,
+          });
+          const idx = revResult.output.indexOf('REVIEW_REJECTED:');
+          if (idx !== -1) {
+            lastFeedback = revResult.output.slice(idx).trim();
+            repairMode = true;
+            this.repos.runs.updateStatus(run.id, 'failed', lastFeedback);
+            if (attempt < maxAttempts) {
+              this.taskEngine.transitionStatus(task.id, 'running', 'Retrying after review rejection');
+            }
+            continue;
+          }
+        }
+      }
+
       this.repos.runs.updateStatus(run.id, 'completed');
       this.taskEngine.transitionStatus(task.id, 'completed', `Succeeded on attempt ${attempt}`);
+
+      if (attempt > 1 && lastFeedback) {
+        const lessonSummary = `Task "${task.title}" failed earlier and was fixed: ${lastFeedback.slice(0, 300)}`;
+        this.memoryStore.add('lesson', lessonSummary, `run:${run.id}`, project.id);
+      }
 
       const changedFiles = workspaceId ? await this.collectChangedList(wsMgr, workspaceId) : [];
       const summary = `Completed in ${attempt} attempt(s).`;
@@ -396,10 +449,47 @@ export class Orchestrator {
     };
   }
 
-  private selectSkillsForWorkflow(wfReg: WorkflowRegistry, requiredNames: string[]) {
+  private loadRepoInstructions(workingDir: string): string | undefined {
+    const MAX_CHARS = 6000;
+    for (const fileName of ['AGENTS.md', 'CLAUDE.md']) {
+      const fullPath = path.join(workingDir, fileName);
+      if (fs.existsSync(fullPath)) {
+        const content = fs.readFileSync(fullPath, 'utf8').trim();
+        if (content) {
+          return content.length > MAX_CHARS
+            ? content.slice(0, MAX_CHARS) + '\n...[truncated]'
+            : content;
+        }
+      }
+    }
+    return undefined;
+  }
+
+  private selectSkillsForWorkflow(
+    wfReg: WorkflowRegistry,
+    requiredNames: string[],
+    taskText: string = ''
+  ) {
     const MAX_SKILL_CHARS = 4000;
     const all = wfReg.listSkills();
-    const matched = requiredNames
+    const text = taskText.toLowerCase();
+
+    const inferredNames: string[] = [];
+    if (/\b(ui|page|component|react|css|tailwind|html|form|modal|preview|layout|frontend|web|e2e|playwright|a11y)\b/.test(text)) {
+      inferredNames.push('modern-web-guidance', 'agency-frontend-developer', 'unslop', 'a11y-debugging');
+    }
+    if (/\b(api|route|endpoint|express|database|sql|postgres|sqlite|migration)\b/.test(text)) {
+      inferredNames.push('agency-backend-architect', 'agency-api-tester', 'agency-database-optimizer');
+    }
+    if (/\b(security|auth|rate[- ]limit|xss|csrf|secret|token|privacy)\b/.test(text)) {
+      inferredNames.push('agency-application-security-engineer');
+    }
+    if (/\b(deploy|deployment|devops|ci\/cd|github actions|docker|dockerfile|kubernetes|k8s|terraform|cloud|aws|gcp|azure|cloudflare|netlify|vercel|smoke[- ]test|rollback|monitoring)\b/.test(text)) {
+      inferredNames.push('agency-devops-automator', 'agency-cloud-security-architect', 'agency-api-tester');
+    }
+
+    const orderedNames = [...new Set([...inferredNames, ...requiredNames])];
+    const matched = orderedNames
       .map((name) => wfReg.getSkill(name))
       .filter((s): s is NonNullable<typeof s> => Boolean(s));
 
@@ -408,7 +498,7 @@ export class Orchestrator {
       (s) => !s.name.startsWith('agency-') && !matched.some((m) => m.name === s.name)
     );
 
-    return [...matched, ...customSkills].slice(0, 4).map((s) => ({
+    return [...matched, ...customSkills].slice(0, 5).map((s) => ({
       ...s,
       instructions:
         s.instructions.length > MAX_SKILL_CHARS

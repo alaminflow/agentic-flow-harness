@@ -806,12 +806,14 @@ export async function handleAuto(ctx: CliContext): Promise<number> {
       process.stdout.write(`\n=== [${i + 1}] Running ${next.id.slice(0, 8)}: ${next.title} ===\n`);
     }
 
+    const review = Boolean(ctx.args.flags['review']);
     const res = await orchestrator.runTask({
       taskId: next.id,
       adapter,
       model,
       workspaceMode,
       homeDir: ctx.config.homeDir,
+      review,
       onOutput: ctx.json ? undefined : (chunk) => process.stdout.write(chunk),
     });
 

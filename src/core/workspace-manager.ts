@@ -21,6 +21,32 @@ export interface LandResult {
 }
 
 const IGNORED_SEGMENT_RE = /(^|\/)(node_modules|dist|\.next|\.turbo|\.afh)(\/|$)/;
+const SECRET_FILE_RE = /(^|\/)\.env(\.[^/]+)?$/;
+const ALLOWED_ENV_RE = /(^|\/)\.env\.(example|sample|template)$/;
+const SECRET_LINE_PATTERNS: Array<{ label: string; re: RegExp }> = [
+  { label: 'Private key block', re: /^\+.*-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----/ },
+  { label: 'AWS Access Key ID', re: /^\+.*AKIA[0-9A-Z]{16}/ },
+  { label: 'GitHub personal access token', re: /^\+.*ghp_[A-Za-z0-9]{36}/ },
+  { label: 'OpenAI/Anthropic-style API key', re: /^\+.*sk-(?:proj-|ant-)?[A-Za-z0-9_-]{24,}/ },
+];
+
+export function scanChangesForSecrets(files: string[], patch: string): string[] {
+  const findings: string[] = [];
+  for (const file of files) {
+    if (SECRET_FILE_RE.test(file) && !ALLOWED_ENV_RE.test(file)) {
+      findings.push(`Sensitive env file "${file}"`);
+    }
+  }
+  for (const line of patch.split('\n')) {
+    if (!line.startsWith('+') || line.startsWith('+++')) continue;
+    for (const { label, re } of SECRET_LINE_PATTERNS) {
+      if (re.test(line)) {
+        findings.push(label);
+      }
+    }
+  }
+  return [...new Set(findings)];
+}
 
 function isExcludedPath(relPath: string): boolean {
   return IGNORED_SEGMENT_RE.test(relPath);
@@ -200,6 +226,15 @@ export class WorkspaceManager {
       cwd: ws.path,
       maxBuffer: 50 * 1024 * 1024,
     });
+
+    if (!options.force) {
+      const secretFindings = scanChangesForSecrets(allFiles, patch);
+      if (secretFindings.length > 0) {
+        throw new WorkspaceError(
+          `Blocked landing due to potential secret(s): ${secretFindings.join(', ')}. Inspect with "afh diff" or pass --force to override.`
+        );
+      }
+    }
 
     if (patch.trim().length > 0) {
       const applyRes = spawnSync('git', ['apply', '--whitespace=nowarn'], {

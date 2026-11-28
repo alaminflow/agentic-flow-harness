@@ -29,7 +29,7 @@ describe('Phase 10: Workflow and skills', () => {
 
       const wfRegistry = new WorkflowRegistry();
       registerDefaultWorkflows(wfRegistry);
-      assert.equal(wfRegistry.listWorkflows().length, 7);
+      assert.equal(wfRegistry.listWorkflows().length, 10);
 
       wfRegistry.registerSkill({
         name: 'ts-strict',

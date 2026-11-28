@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AdapterRegistry } from '../adapters/registry.js';
 import { loadConfig, ConfigError } from '../core/config.js';
@@ -69,6 +70,7 @@ Knowledge, Logs & UI:
   report <runId>                         Print Markdown run report
   status                                 Show system metrics
   doctor                                 Verify DB, migrations, and installed agent runtimes
+  audit                                  Audit current repo for AI-harness readiness
   ui [--port 4310]                       Start local web dashboard (127.0.0.1)
   help | version                         Show help or version
 
@@ -109,6 +111,54 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<nu
 
   try {
     const applied = runMigrations(db);
+
+    if (command === 'audit') {
+      const cwd = process.cwd();
+      const checks: Array<{ name: string; ok: boolean; detail: string }> = [];
+      checks.push({
+        name: 'git',
+        ok: fs.existsSync(path.join(cwd, '.git')),
+        detail: fs.existsSync(path.join(cwd, '.git')) ? 'Git repository detected' : 'Missing .git directory',
+      });
+      checks.push({
+        name: 'afh_init',
+        ok: fs.existsSync(path.join(cwd, '.afh', 'config.json')),
+        detail: fs.existsSync(path.join(cwd, '.afh', 'config.json')) ? '.afh/config.json present' : 'Run "afh init" to initialize',
+      });
+      const hasInstructions = fs.existsSync(path.join(cwd, 'AGENTS.md')) || fs.existsSync(path.join(cwd, 'CLAUDE.md'));
+      checks.push({
+        name: 'repo_instructions',
+        ok: hasInstructions,
+        detail: hasInstructions ? 'AGENTS.md / CLAUDE.md found' : 'Add AGENTS.md or CLAUDE.md for repo-native rules',
+      });
+      const gitignorePath = path.join(cwd, '.gitignore');
+      const gitignore = fs.existsSync(gitignorePath) ? fs.readFileSync(gitignorePath, 'utf8') : '';
+      const ignoresArtifacts = gitignore.includes('node_modules') && gitignore.includes('dist');
+      checks.push({
+        name: 'gitignore',
+        ok: ignoresArtifacts,
+        detail: ignoresArtifacts ? '.gitignore excludes node_modules and dist' : 'Ensure .gitignore excludes node_modules and dist',
+      });
+      const pkgPath = path.join(cwd, 'package.json');
+      if (fs.existsSync(pkgPath)) {
+        const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { scripts?: Record<string, string> };
+        const scripts = pkg.scripts ?? {};
+        const hasVerifyScripts = Boolean(scripts.typecheck && scripts.lint && scripts.test);
+        checks.push({
+          name: 'verify_scripts',
+          ok: hasVerifyScripts,
+          detail: hasVerifyScripts ? 'typecheck, lint, and test scripts present' : 'Add typecheck, lint, and test scripts in package.json',
+        });
+      }
+      if (Boolean(args.flags['json'])) {
+        process.stdout.write(`${JSON.stringify({ cwd, checks }, null, 2)}\n`);
+      } else {
+        for (const c of checks) {
+          process.stdout.write(`  ${c.ok ? '[PASS]' : '[WARN]'} ${c.name}: ${c.detail}\n`);
+        }
+      }
+      return 0;
+    }
 
     if (command === 'doctor') {
       const runtimes = await new AdapterRegistry().detectAll();
