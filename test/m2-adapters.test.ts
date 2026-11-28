@@ -137,7 +137,22 @@ echo 'AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429)","status":"RESOUR
     const names = caps.map((c) => c.name);
     assert.deepEqual(names, ['opencode', 'claude', 'agy', 'mock']);
     const ocCap = caps.find((c) => c.name === 'opencode');
-    assert.equal(ocCap?.available, true);
+    assert.equal(typeof ocCap?.available, 'boolean');
+    const mockCap = caps.find((c) => c.name === 'mock');
+    assert.equal(mockCap?.available, true);
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'afh-m2-detect-'));
+    try {
+      const ocVersionShim = path.join(tmpDir, 'opencode-version.sh');
+      fs.writeFileSync(ocVersionShim, '#!/bin/sh\necho "opencode 1.0.0"\n', { mode: 0o755 });
+      const customRegistry = new AdapterRegistry(false);
+      customRegistry.register(new OpenCodeAdapter(ocVersionShim));
+      const customCaps = await customRegistry.detectAll();
+      assert.equal(customCaps[0]?.available, true);
+      assert.equal(customCaps[0]?.version, 'opencode 1.0.0');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
 
     const db = openDatabase(':memory:');
     try {
