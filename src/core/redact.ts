@@ -1,18 +1,13 @@
-const SECRET_VALUE_PATTERNS: RegExp[] = [
-  /Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi,
-  /\bsk-[A-Za-z0-9\-_]{16,}\b/g,
-  /\bghp_[A-Za-z0-9]{20,}\b/g,
-  /\bAIza[0-9A-Za-z\-_]{20,}\b/g,
-  /\bAKIA[0-9A-Z]{16}\b/g,
-];
+import { SECRET_PATTERNS } from './secrets.js';
 
 const SENSITIVE_KEY_PATTERN = /(api[-_]?key|token|secret|password|passwd|auth|credential)/i;
 
 /** Masks common API tokens and credentials in strings. */
 export function redactSecrets(input: string): string {
   let out = input;
-  for (const pattern of SECRET_VALUE_PATTERNS) {
-    out = out.replace(pattern, '[REDACTED]');
+  for (const { re } of SECRET_PATTERNS) {
+    const flags = re.flags.includes('g') ? re.flags : `${re.flags}g`;
+    out = out.replace(new RegExp(re.source, flags), '[REDACTED]');
   }
   return out;
 }

@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { DatabaseSync } from 'node:sqlite';
 import type { WorkspaceRecord } from '../db/types.js';
+import { SECRET_PATTERNS } from './secrets.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -24,17 +25,6 @@ export interface LandResult {
 const IGNORED_SEGMENT_RE = /(^|\/)(node_modules|dist|\.next|\.turbo|\.afh)(\/|$)/;
 const SECRET_FILE_RE = /(^|\/)\.env(\.[^/]+)?$/;
 const ALLOWED_ENV_RE = /(^|\/)\.env\.(example|sample|template)$/;
-const SECRET_LINE_PATTERNS: Array<{ label: string; re: RegExp }> = [
-  { label: 'Private key block', re: /^\+.*-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----/ },
-  { label: 'AWS Access Key ID', re: /^\+.*AKIA[0-9A-Z]{16}/ },
-  { label: 'GitHub token', re: /^\+.*(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{20,})/ },
-  { label: 'GitLab token', re: /^\+.*glpat-[A-Za-z0-9_-]{20,}/ },
-  { label: 'Slack token', re: /^\+.*xox[baprs]-[A-Za-z0-9-]{10,}/ },
-  { label: 'Stripe live key', re: /^\+.*sk_live_[A-Za-z0-9]{16,}/ },
-  { label: 'Google API key', re: /^\+.*AIza[0-9A-Za-z_-]{35}/ },
-  { label: 'OpenAI/Anthropic-style API key', re: /^\+.*sk-(?:proj-|ant-)?[A-Za-z0-9_-]{24,}/ },
-  { label: 'Database URL with credentials', re: /^\+.*(?:postgres|mysql|mongodb):\/\/[^:\s]+:[^@\s]+@/ },
-];
 
 export function scanChangesForSecrets(files: string[], patch: string): string[] {
   const findings: string[] = [];
@@ -45,8 +35,9 @@ export function scanChangesForSecrets(files: string[], patch: string): string[] 
   }
   for (const line of patch.split('\n')) {
     if (!line.startsWith('+') || line.startsWith('+++')) continue;
-    for (const { label, re } of SECRET_LINE_PATTERNS) {
-      if (re.test(line)) {
+    const content = line.slice(1);
+    for (const { label, re } of SECRET_PATTERNS) {
+      if (re.test(content)) {
         findings.push(label);
       }
     }

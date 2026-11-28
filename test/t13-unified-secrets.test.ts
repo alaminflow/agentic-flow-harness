@@ -1,0 +1,30 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { redactSecrets } from '../src/core/redact.js';
+import { scanChangesForSecrets } from '../src/core/workspace-manager.js';
+
+describe('T13: Unified secret patterns', () => {
+  it('detects and redacts the same secret corpus in both redactSecrets and scanChangesForSecrets', () => {
+    const corpus: Array<{ label: string; sample: string }> = [
+      { label: 'GitHub token', sample: 'github_pat_1234567890abcdefghijklmnop' },
+      { label: 'GitLab token', sample: 'glpat-1234567890abcdefghij' },
+      { label: 'Slack token', sample: 'xoxb-123456789012-abcdefghij' },
+      { label: 'Stripe live key', sample: 'sk_live_1234567890abcdef1234' },
+      { label: 'Google API key', sample: 'AIzaSyDummyKey1234567890abcdef12345678' },
+      { label: 'OpenAI/Anthropic-style API key', sample: 'sk-ant-1234567890abcdefghijklmnop' },
+      { label: 'AWS Access Key ID', sample: 'AKIAIOSFODNN7EXAMPLE' },
+      { label: 'Database URL with credentials', sample: 'postgres://admin:s3cr3tPass@db.example.com:5432/prod' },
+      { label: 'JWT token', sample: 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U' },
+      { label: 'Basic auth header', sample: 'Authorization: Basic dXNlcjpwYXNzd29yZA==' },
+    ];
+
+    for (const { label, sample } of corpus) {
+      const redacted = redactSecrets(`token=${sample}`);
+      assert.ok(redacted.includes('[REDACTED]'), `redactSecrets failed to redact ${label}`);
+      assert.equal(redacted.includes(sample), false, `redactSecrets left ${label} unmasked`);
+
+      const findings = scanChangesForSecrets(['src/config.ts'], `+const v = "${sample}";`);
+      assert.ok(findings.includes(label), `scanChangesForSecrets failed to flag ${label}: got ${findings.join(', ')}`);
+    }
+  });
+});
