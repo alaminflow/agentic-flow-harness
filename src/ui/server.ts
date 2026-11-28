@@ -2,6 +2,7 @@ import http from 'node:http';
 import type { DatabaseSync } from 'node:sqlite';
 import { MemoryStore } from '../core/memory-store.js';
 import { MetricsCollector } from '../core/metrics.js';
+import { Orchestrator } from '../core/orchestrator.js';
 import { ProjectRegistry } from '../core/project-registry.js';
 import { TaskEngine } from '../core/task-engine.js';
 import { WorkspaceManager } from '../core/workspace-manager.js';
@@ -144,6 +145,49 @@ export function createUiServer(db: DatabaseSync): http.Server {
         const workspace = wsMgr.getByRunId(runId);
         const diff = workspace && workspace.status === 'active' ? await wsMgr.getDiff(workspace.id) : null;
         sendJson(res, 200, { run, sessions, events, verifications, toolCalls, workspace, diff });
+        return;
+      }
+
+      const streamMatch = pathname.match(/^\/api\/runs\/([^/]+)\/stream$/);
+      if (method === 'GET' && streamMatch) {
+        const runId = streamMatch[1]!;
+        const run = repos.runs.findById(runId);
+        if (!run) {
+          sendJson(res, 404, { error: 'Run not found' });
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+        });
+        let lastEventId = 0;
+        const push = () => {
+          const events = db
+            .prepare('SELECT * FROM events WHERE run_id = ? AND id > ? ORDER BY id ASC')
+            .all(runId, lastEventId) as Array<{ id: number }>;
+          for (const ev of events) {
+            lastEventId = ev.id;
+            res.write(`data: ${JSON.stringify(ev)}\n\n`);
+          }
+          const latest = repos.runs.findById(runId);
+          if (!latest || ['completed', 'failed', 'cancelled'].includes(latest.status)) {
+            res.write(`event: done\ndata: ${JSON.stringify({ status: latest?.status ?? 'unknown' })}\n\n`);
+            clearInterval(timer);
+            res.end();
+          }
+        };
+        const timer = setInterval(push, 1000);
+        push();
+        req.on('close', () => clearInterval(timer));
+        return;
+      }
+
+      const stopMatch = pathname.match(/^\/api\/runs\/([^/]+)\/stop$/);
+      if (method === 'POST' && stopMatch) {
+        const runId = stopMatch[1]!;
+        await new Orchestrator(db).stopRun(runId);
+        sendJson(res, 200, { stopped: true, runId });
         return;
       }
 
