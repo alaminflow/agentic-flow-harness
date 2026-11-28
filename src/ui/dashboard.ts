@@ -166,7 +166,9 @@ export function renderDashboardHtml(): string {
         ['Failed', status.failedTasks],
         ['Runs', status.totalRuns],
         ['Tool Calls', status.toolCallCount],
-        ['Verify Pass', passPct]
+        ['Verify Pass', passPct],
+        ['Tokens (In/Out)', (status.totalInputTokens ?? 0) + ' / ' + (status.totalOutputTokens ?? 0)],
+        ['Cost (USD)', '$' + Number(status.totalCostUsd ?? 0).toFixed(4)]
       ].map(([l, v]) => '<div class="card"><div class="metric-lbl">' + esc(l) + '</div><div class="metric-val">' + esc(v) + '</div></div>').join('');
 
       document.getElementById('projects').innerHTML = projects.length === 0

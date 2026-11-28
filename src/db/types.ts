@@ -70,6 +70,10 @@ export interface RunRecord {
   finished_at: string | null;
   heartbeat_at: string | null;
   requires_force_land?: number;
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  cache_read_tokens?: number | null;
+  cost_usd?: number | null;
   created_at: string;
 }
 

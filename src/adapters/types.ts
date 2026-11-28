@@ -29,6 +29,14 @@ export interface AgentExecutionRequest {
   env?: NodeJS.ProcessEnv;
 }
 
+export interface AgentUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  totalTokens?: number;
+  costUsd?: number;
+}
+
 export interface AgentExecutionResult {
   sessionId: string;
   externalSessionId?: string;
@@ -39,6 +47,7 @@ export interface AgentExecutionResult {
   cancelled: boolean;
   quotaExceeded?: boolean;
   durationMs: number;
+  usage?: AgentUsage;
 }
 
 export interface AgentAdapter {

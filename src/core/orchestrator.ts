@@ -462,6 +462,9 @@ export class Orchestrator {
       if (execResult.externalSessionId) {
         externalSessionId = execResult.externalSessionId;
       }
+      if (execResult.usage) {
+        this.repos.runs.updateUsage(run.id, execResult.usage);
+      }
       lastOutput = execResult.output || execResult.errorOutput;
 
       this.repos.sessions.update(

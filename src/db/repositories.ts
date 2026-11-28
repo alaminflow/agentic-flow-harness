@@ -183,6 +183,28 @@ export class RunRepository {
       .prepare(`UPDATE runs SET heartbeat_at = datetime('now') WHERE id = ?`)
       .run(id);
   }
+
+  updateUsage(
+    id: string,
+    usage: { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; costUsd?: number }
+  ): void {
+    this.db
+      .prepare(
+        `UPDATE runs
+         SET input_tokens = COALESCE(?, input_tokens),
+             output_tokens = COALESCE(?, output_tokens),
+             cache_read_tokens = COALESCE(?, cache_read_tokens),
+             cost_usd = COALESCE(?, cost_usd)
+         WHERE id = ?`
+      )
+      .run(
+        usage.inputTokens ?? null,
+        usage.outputTokens ?? null,
+        usage.cacheReadTokens ?? null,
+        usage.costUsd ?? null,
+        id
+      );
+  }
 }
 
 export class EventRepository {

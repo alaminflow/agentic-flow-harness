@@ -207,6 +207,16 @@ export const INITIAL_MIGRATIONS: Migration[] = [
       ALTER TABLE runs ADD COLUMN requires_force_land INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    id: 9,
+    name: '009_runs_usage_columns',
+    upSql: `
+      ALTER TABLE runs ADD COLUMN input_tokens INTEGER;
+      ALTER TABLE runs ADD COLUMN output_tokens INTEGER;
+      ALTER TABLE runs ADD COLUMN cache_read_tokens INTEGER;
+      ALTER TABLE runs ADD COLUMN cost_usd REAL;
+    `,
+  },
 ];
 
 export function runMigrations(

@@ -8,6 +8,10 @@ export interface SystemMetrics {
   toolCallCount: number;
   approvalCount: number;
   verificationPassRate: number;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalCacheReadTokens: number;
+  totalCostUsd: number;
 }
 
 export class MetricsCollector {
@@ -28,6 +32,16 @@ export class MetricsCollector {
     const passedVer = count("SELECT COUNT(*) AS c FROM verifications WHERE status = 'passed'");
     const verificationPassRate = totalVer === 0 ? 1 : passedVer / totalVer;
 
+    const usageRow = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(input_tokens), 0) AS in_tok,
+                COALESCE(SUM(output_tokens), 0) AS out_tok,
+                COALESCE(SUM(cache_read_tokens), 0) AS cache_tok,
+                COALESCE(SUM(cost_usd), 0) AS cost
+         FROM runs`
+      )
+      .get() as { in_tok: number; out_tok: number; cache_tok: number; cost: number };
+
     return {
       totalTasks,
       completedTasks,
@@ -36,6 +50,10 @@ export class MetricsCollector {
       toolCallCount,
       approvalCount,
       verificationPassRate,
+      totalInputTokens: usageRow.in_tok,
+      totalOutputTokens: usageRow.out_tok,
+      totalCacheReadTokens: usageRow.cache_tok,
+      totalCostUsd: usageRow.cost,
     };
   }
 }

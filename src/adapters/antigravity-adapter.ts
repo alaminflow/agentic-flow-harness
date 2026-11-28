@@ -6,6 +6,7 @@ import type {
   AgentExecutionRequest,
   AgentExecutionResult,
   AgentSession,
+  AgentUsage,
   RuntimeCapabilities,
 } from './types.js';
 
@@ -14,6 +15,7 @@ interface ParsedAgyOutput {
   externalSessionId?: string;
   deniedActions?: string[];
   failedStatus?: string;
+  usage?: AgentUsage;
 }
 
 function parseAgyJsonOutput(raw: string): ParsedAgyOutput {
@@ -55,7 +57,32 @@ function parseAgyJsonOutput(raw: string): ParsedAgyOutput {
       const failedStatus =
         typeof obj.status === 'string' && obj.status !== 'SUCCESS' ? obj.status : undefined;
 
-      return { text, externalSessionId, deniedActions, failedStatus };
+      let usage: AgentUsage | undefined;
+      if (obj.usage && typeof obj.usage === 'object') {
+        const u = obj.usage as Record<string, unknown>;
+        const inputTokens = typeof u.input_tokens === 'number' ? u.input_tokens : undefined;
+        const outputTokens = typeof u.output_tokens === 'number' ? u.output_tokens : undefined;
+        const cacheReadTokens = typeof u.cache_read_tokens === 'number' ? u.cache_read_tokens : undefined;
+        const totalTokens = typeof u.total_tokens === 'number' ? u.total_tokens : undefined;
+        const costUsd = typeof u.cost_usd === 'number' ? u.cost_usd : undefined;
+        if (
+          inputTokens !== undefined ||
+          outputTokens !== undefined ||
+          cacheReadTokens !== undefined ||
+          totalTokens !== undefined ||
+          costUsd !== undefined
+        ) {
+          usage = {
+            ...(inputTokens !== undefined ? { inputTokens } : {}),
+            ...(outputTokens !== undefined ? { outputTokens } : {}),
+            ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
+            ...(totalTokens !== undefined ? { totalTokens } : {}),
+            ...(costUsd !== undefined ? { costUsd } : {}),
+          };
+        }
+      }
+
+      return { text, externalSessionId, deniedActions, failedStatus, ...(usage ? { usage } : {}) };
     } catch {
       // Try earlier line
     }
@@ -146,6 +173,7 @@ export class AntigravityAdapter implements AgentAdapter {
       cancelled: res.cancelled,
       ...(quotaExceeded ? { quotaExceeded: true } : {}),
       durationMs: res.durationMs,
+      ...(parsed.usage ? { usage: parsed.usage } : {}),
     };
   }
 
