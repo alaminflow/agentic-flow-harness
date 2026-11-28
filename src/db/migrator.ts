@@ -176,6 +176,16 @@ export const INITIAL_MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    id: 5,
+    name: 'add_performance_indexes',
+    upSql: `
+      CREATE INDEX IF NOT EXISTS idx_tasks_project_status ON tasks(project_id, status);
+      CREATE INDEX IF NOT EXISTS idx_runs_task_id ON runs(task_id);
+      CREATE INDEX IF NOT EXISTS idx_events_task_id ON events(task_id);
+      CREATE INDEX IF NOT EXISTS idx_events_run_id ON events(run_id);
+    `,
+  },
 ];
 
 export function runMigrations(
