@@ -7,6 +7,11 @@ import type { VerificationCheck } from '../verification/verifier.js';
 export type AdapterName = 'opencode' | 'claude' | 'agy' | 'mock';
 export type WorkspaceMode = 'worktree' | 'in-place';
 
+export interface WorkspaceSetupConfig {
+  commands?: string[];
+  copyFiles?: string[];
+}
+
 export interface ProjectConfigFile {
   defaultAdapter?: AdapterName;
   defaultModel?: string;
@@ -15,6 +20,7 @@ export interface ProjectConfigFile {
   defaultTimeoutMs?: number;
   autoAllowCommands?: string[];
   verificationChecks?: VerificationCheck[];
+  workspaceSetup?: WorkspaceSetupConfig;
 }
 
 export interface GlobalConfigFile extends ProjectConfigFile {
@@ -35,6 +41,7 @@ export interface AfhConfig {
   defaultTimeoutMs: number;
   autoAllowCommands: string[];
   verificationChecks: VerificationCheck[];
+  workspaceSetup?: WorkspaceSetupConfig;
   uiPort: number;
 }
 
@@ -156,6 +163,8 @@ export function loadConfig(
   const verificationChecks =
     projectCfg.verificationChecks ?? globalCfg.verificationChecks ?? [];
 
+  const workspaceSetup = projectCfg.workspaceSetup ?? globalCfg.workspaceSetup;
+
   const uiPort = Number(env.AFH_UI_PORT || globalCfg.uiPort || 4310);
 
   return {
@@ -170,6 +179,7 @@ export function loadConfig(
     defaultTimeoutMs,
     autoAllowCommands,
     verificationChecks,
+    ...(workspaceSetup ? { workspaceSetup } : {}),
     uiPort,
   };
 }

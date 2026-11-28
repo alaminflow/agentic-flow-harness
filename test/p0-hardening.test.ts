@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { describe, it } from 'node:test';
+import { openDatabase } from '../src/db/connection.js';
+import { runMigrations } from '../src/db/migrator.js';
+import { ProjectRegistry } from '../src/core/project-registry.js';
+import { TaskEngine } from '../src/core/task-engine.js';
+import { Orchestrator } from '../src/core/orchestrator.js';
+import { scanChangesForSecrets } from '../src/core/workspace-manager.js';
+import { createUiServer } from '../src/ui/server.js';
+import { MockAgentAdapter } from '../src/adapters/mock-adapter.js';
+
+describe('P0 Hardening & Safety', () => {
+  it('scanChangesForSecrets blocks .env and secret tokens while allowing .env.example', () => {
+    const clean = scanChangesForSecrets(['.env.example', 'src/index.ts'], '+export const x = 1;');
+    assert.equal(clean.length, 0);
+
+    const dirty = scanChangesForSecrets(
+      ['.env', 'src/key.ts'],
+      '+const k = "ghp_123456789012345678901234567890123456";'
+    );
+    assert.ok(dirty.some((d) => d.includes('.env')));
+    assert.ok(dirty.some((d) => d.includes('GitHub')));
+  });
+
+  it('UI server rejects non-JSON POST (415) and non-local Host/Origin (403)', async () => {
+    const db = openDatabase(':memory:');
+    runMigrations(db);
+    const server = createUiServer(db);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address() as { port: number };
+    const base = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      const csrfRes = await fetch(`${base}/api/tasks`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body: '{"title":"evil"}',
+      });
+      assert.equal(csrfRes.status, 415);
+
+      const originRes = await fetch(`${base}/api/status`, {
+        headers: { Origin: 'https://evil.example.com' },
+      });
+      assert.equal(originRes.status, 403);
+    } finally {
+      server.close();
+      db.close();
+    }
+  });
+
+  it('Orchestrator rejects concurrent runTask on an already-running task and fails on empty diff', async () => {
+    const db = openDatabase(':memory:');
+    runMigrations(db);
+    const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'afh-p0-'));
+    execFileSync('git', ['init', '-q'], { cwd: tmpRepo });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: tmpRepo });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: tmpRepo });
+    fs.writeFileSync(path.join(tmpRepo, 'README.md'), 'hello\n');
+    execFileSync('git', ['add', '-A'], { cwd: tmpRepo });
+    execFileSync('git', ['commit', '-q', '-m', 'init'], { cwd: tmpRepo });
+
+    try {
+      const registry = new ProjectRegistry(db);
+      const proj = registry.registerProject('p0-test', tmpRepo);
+      const engine = new TaskEngine(db);
+      const task = engine.createTask({
+        projectId: proj.id,
+        title: 'Feature no-op test',
+        description: 'Should fail on empty diff in worktree mode',
+        type: 'feature',
+        retryBudget: 0,
+      });
+
+      const orch = new Orchestrator(db);
+      const noopAdapter = new MockAgentAdapter();
+      Object.defineProperty(noopAdapter, 'name', { value: 'noop-real' });
+      const res = await orch.runTask({
+        taskId: task.id,
+        adapter: noopAdapter,
+        workspaceMode: 'worktree',
+        review: true,
+        homeDir: path.join(tmpRepo, '.afh-home'),
+      });
+      assert.equal(res.status, 'failed');
+      assert.ok(res.summary.includes('empty diff'));
+
+      // Verify concurrency lock rejects status === 'running'
+      const runningTask = engine.createTask({
+        projectId: proj.id,
+        title: 'Already running',
+        description: 'Lock test',
+        type: 'general',
+      });
+      engine.transitionStatus(runningTask.id, 'running', 'simulate active run');
+      await assert.rejects(
+        () => orch.runTask({ taskId: runningTask.id, adapter: new MockAgentAdapter() }),
+        /already running/
+      );
+    } finally {
+      db.close();
+      fs.rmSync(tmpRepo, { recursive: true, force: true });
+    }
+  });
+});

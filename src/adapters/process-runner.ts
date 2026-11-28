@@ -28,6 +28,8 @@ export interface SpawnCliOptions {
   timeoutMs: number;
   signal?: AbortSignal;
   onOutput?: (chunk: string) => void;
+  onSpawn?: (pid: number) => void;
+  env?: NodeJS.ProcessEnv;
   activeProcesses: Map<string, ChildProcess>;
 }
 
@@ -79,9 +81,14 @@ export function spawnCliProcess(opts: SpawnCliOptions): Promise<SpawnCliOutput> 
 
     const child = spawn(opts.binaryPath, opts.args, {
       cwd: opts.cwd,
+      env: opts.env ?? process.env,
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+
+    if (child.pid) {
+      opts.onSpawn?.(child.pid);
+    }
 
     opts.activeProcesses.set(opts.sessionId, child);
 

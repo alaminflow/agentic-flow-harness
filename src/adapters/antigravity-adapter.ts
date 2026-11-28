@@ -115,6 +115,8 @@ export class AntigravityAdapter implements AgentAdapter {
       timeoutMs: request.timeoutMs ?? 300_000,
       signal: request.signal,
       onOutput: request.onOutput,
+      onSpawn: request.onSpawn,
+      env: request.env,
       activeProcesses: this.activeProcesses,
     });
 

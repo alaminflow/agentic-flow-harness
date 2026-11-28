@@ -39,6 +39,22 @@ function sendJson(res: http.ServerResponse, statusCode: number, data: unknown): 
   res.end(JSON.stringify(data));
 }
 
+function isLocalHostHeader(host: string | undefined): boolean {
+  if (!host) return true;
+  const hostname = host.replace(/:\d+$/, '').toLowerCase();
+  return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '[::1]';
+}
+
+function isAllowedOrigin(origin: string | undefined): boolean {
+  if (!origin) return true;
+  try {
+    const url = new URL(origin);
+    return url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname === '::1';
+  } catch {
+    return false;
+  }
+}
+
 export function createUiServer(db: DatabaseSync): http.Server {
   const metrics = new MetricsCollector(db);
   const registry = new ProjectRegistry(db);
@@ -52,6 +68,18 @@ export function createUiServer(db: DatabaseSync): http.Server {
     const method = req.method ?? 'GET';
     const parsedUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
     const pathname = parsedUrl.pathname;
+
+    if (!isLocalHostHeader(req.headers.host) || !isAllowedOrigin(req.headers.origin)) {
+      sendJson(res, 403, { error: 'Forbidden: invalid Host or Origin.' });
+      return;
+    }
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+      const ct = (req.headers['content-type'] ?? '').toLowerCase();
+      if (!ct.startsWith('application/json')) {
+        sendJson(res, 415, { error: 'Content-Type must be application/json.' });
+        return;
+      }
+    }
 
     try {
       if (method === 'GET' && pathname === '/') {

@@ -18,6 +18,7 @@ export interface LandResult {
   applied: boolean;
   filesApplied: number;
   message: string;
+  commitSha?: string;
 }
 
 const IGNORED_SEGMENT_RE = /(^|\/)(node_modules|dist|\.next|\.turbo|\.afh)(\/|$)/;
@@ -252,10 +253,26 @@ export class WorkspaceManager {
       if (applyRes.status !== 0) {
         throw new WorkspaceError(`Failed to apply worktree patch: ${applyRes.stderr}`);
       }
+      let commitSha: string | undefined;
       if (options.commitMessage) {
         await execFileAsync('git', ['add', '-A'], { cwd: repoPath });
         await execFileAsync('git', ['commit', '-m', options.commitMessage], { cwd: repoPath });
+        const { stdout: revOut } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: repoPath });
+        commitSha = revOut.trim();
       }
+
+      if (options.cleanup !== false) {
+        await this.cleanupWorktree(workspaceId, repoPath);
+      }
+
+      return {
+        applied: true,
+        filesApplied: totalFiles,
+        ...(commitSha ? { commitSha } : {}),
+        message: options.commitMessage
+          ? `Applied and committed ${totalFiles} file(s) from worktree to "${repoPath}".`
+          : `Applied ${totalFiles} file(s) from worktree to "${repoPath}".`,
+      };
     }
 
     if (options.cleanup !== false) {
@@ -265,10 +282,14 @@ export class WorkspaceManager {
     return {
       applied: true,
       filesApplied: totalFiles,
-      message: options.commitMessage
-        ? `Applied and committed ${totalFiles} file(s) from worktree to "${repoPath}".`
-        : `Applied ${totalFiles} file(s) from worktree to "${repoPath}".`,
+      message: `Applied ${totalFiles} file(s) from worktree to "${repoPath}".`,
     };
+  }
+
+  async undoCommit(commitSha: string, repoPath: string): Promise<string> {
+    await execFileAsync('git', ['revert', '--no-edit', commitSha], { cwd: repoPath });
+    const { stdout } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: repoPath });
+    return stdout.trim();
   }
 
   async cleanupWorktree(workspaceId: string, repoPath: string): Promise<void> {

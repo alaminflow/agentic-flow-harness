@@ -24,6 +24,8 @@ export interface AgentExecutionRequest {
   timeoutMs?: number;
   signal?: AbortSignal;
   onOutput?: (chunk: string) => void;
+  onSpawn?: (pid: number) => void;
+  env?: NodeJS.ProcessEnv;
 }
 
 export interface AgentExecutionResult {

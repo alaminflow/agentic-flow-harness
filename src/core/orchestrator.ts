@@ -108,6 +108,9 @@ export class Orchestrator {
     if (!task) {
       throw new Error(`Task "${options.taskId}" not found.`);
     }
+    if (task.status === 'running') {
+      throw new Error(`Task "${options.taskId}" is already running.`);
+    }
     const project = this.repos.projects.findById(task.project_id);
     if (!project) {
       throw new Error(`Project "${task.project_id}" not found.`);
@@ -160,10 +163,36 @@ export class Orchestrator {
     );
   }
 
-  /** Cancels a running task/run cleanly. */
-  async stopRun(runId: string, adapter?: AgentAdapter): Promise<void> {
+  /** Cancels a running task/run cleanly, including cross-process PID termination. */
+  async stopRun(runId: string, adapter?: AgentAdapter, homeDir?: string): Promise<void> {
     const run = this.repos.runs.findById(runId);
     if (!run) throw new Error(`Run "${runId}" not found.`);
+
+    const resolvedHome = homeDir ?? loadConfig(process.env).homeDir;
+    const pidFile = path.join(resolvedHome, 'pids', `${runId}.pid`);
+    if (fs.existsSync(pidFile)) {
+      const rawPid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+      if (Number.isInteger(rawPid) && rawPid > 0) {
+        const killPid = (sig: NodeJS.Signals) => {
+          if (process.platform !== 'win32') {
+            try {
+              process.kill(-rawPid, sig);
+              return;
+            } catch {
+              // Fall back to direct PID
+            }
+          }
+          try {
+            process.kill(rawPid, sig);
+          } catch {
+            // Already exited
+          }
+        };
+        killPid('SIGTERM');
+        setTimeout(() => killPid('SIGKILL'), 2000).unref();
+      }
+      fs.rmSync(pidFile, { force: true });
+    }
 
     const sessions = this.repos.sessions.listByRun(runId);
     for (const s of sessions) {
@@ -242,6 +271,7 @@ export class Orchestrator {
         const ws = await wsMgr.createWorktree(project.id, project.root_path, branchName, run.id);
         workspaceId = ws.id;
         workingDir = ws.path;
+        await this.bootstrapWorktree(project.root_path, ws.path, cfg.workspaceSetup);
       } else if (workspaceId) {
         const existing = wsMgr.getById(workspaceId);
         if (existing && fs.existsSync(existing.path)) {
@@ -286,17 +316,29 @@ export class Orchestrator {
       const session = await options.adapter.startSession(workingDir);
       const sessionRow = this.repos.sessions.create(run.id, options.adapter.name, externalSessionId);
 
-      const execResult = await options.adapter.executeTask({
-        sessionId: session.id,
-        prompt,
-        workingDirectory: workingDir,
-        model: options.model ?? cfg.defaultModel,
-        externalSessionId,
-        isolatedWorkspace: Boolean(workspaceId),
-        timeoutMs: options.timeoutMs ?? cfg.defaultTimeoutMs,
-        signal: options.signal,
-        onOutput: options.onOutput,
-      });
+      const pidDir = path.join(homeDir, 'pids');
+      const pidFile = path.join(pidDir, `${run.id}.pid`);
+      let execResult;
+      try {
+        execResult = await options.adapter.executeTask({
+          sessionId: session.id,
+          prompt,
+          workingDirectory: workingDir,
+          model: options.model ?? cfg.defaultModel,
+          externalSessionId,
+          isolatedWorkspace: Boolean(workspaceId),
+          timeoutMs: options.timeoutMs ?? cfg.defaultTimeoutMs,
+          signal: options.signal,
+          onOutput: options.onOutput,
+          env: this.buildSanitizedEnv(),
+          onSpawn: (pid) => {
+            fs.mkdirSync(pidDir, { recursive: true });
+            fs.writeFileSync(pidFile, String(pid), 'utf8');
+          },
+        });
+      } finally {
+        fs.rmSync(pidFile, { force: true });
+      }
 
       if (execResult.externalSessionId) {
         externalSessionId = execResult.externalSessionId;
@@ -409,6 +451,34 @@ export class Orchestrator {
         }
       }
 
+      const changedFiles = workspaceId ? await this.collectChangedList(wsMgr, workspaceId) : [];
+      if (
+        options.review &&
+        options.adapter.name !== 'mock' &&
+        workspaceId &&
+        changedFiles.length === 0 &&
+        (task.type === 'feature' || task.type === 'bug-fix' || task.type === 'refactor')
+      ) {
+        lastFeedback = 'No files were modified in the worktree (empty diff).';
+        this.repos.runs.updateStatus(run.id, 'failed', lastFeedback);
+        if (attempt < maxAttempts) {
+          this.taskEngine.transitionStatus(task.id, 'running', 'Retrying after empty diff');
+          continue;
+        }
+        break;
+      }
+
+      const tamperFiles = changedFiles.filter((f) =>
+        /(^|\/)(package\.json|\.afh\/config\.json|vitest\.config\.|jest\.config\.|tsconfig\.json)/.test(f)
+      );
+      if (tamperFiles.length > 0) {
+        this.repos.events.append(
+          'verification.config_modified',
+          { files: tamperFiles },
+          { taskId: task.id, runId: run.id }
+        );
+      }
+
       this.repos.runs.updateStatus(run.id, 'completed');
       this.taskEngine.transitionStatus(task.id, 'completed', `Succeeded on attempt ${attempt}`);
 
@@ -417,7 +487,6 @@ export class Orchestrator {
         this.memoryStore.add('lesson', lessonSummary, `run:${run.id}`, project.id);
       }
 
-      const changedFiles = workspaceId ? await this.collectChangedList(wsMgr, workspaceId) : [];
       const summary = `Completed in ${attempt} attempt(s).`;
       const report = this.writeReport(homeDir, project, task, run.id, options.adapter.name, attempt, 'completed', summary, workspaceId, wsMgr, lastChecks, lastOutput, changedFiles);
 
@@ -454,6 +523,52 @@ export class Orchestrator {
       reportPath: report.path,
       changedFiles,
     };
+  }
+
+  private buildSanitizedEnv(): NodeJS.ProcessEnv {
+    const ALLOWED_EXACT = new Set([
+      'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TERM',
+      'TMPDIR', 'TEMP', 'TMP', 'NODE_ENV', 'PNPM_HOME', 'NVM_DIR',
+      'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY',
+      'CHROMIUM_PATH',
+    ]);
+    const ALLOWED_PREFIXES = ['AFH_', 'XDG_', 'LC_'];
+    const env: NodeJS.ProcessEnv = {};
+    for (const [k, v] of Object.entries(process.env)) {
+      if (v === undefined) continue;
+      if (ALLOWED_EXACT.has(k) || ALLOWED_PREFIXES.some((p) => k.startsWith(p))) {
+        env[k] = v;
+      }
+    }
+    return env;
+  }
+
+  private async bootstrapWorktree(
+    repoPath: string,
+    wsPath: string,
+    setup?: { commands?: string[]; copyFiles?: string[] }
+  ): Promise<void> {
+    if (!setup) return;
+    for (const relFile of setup.copyFiles ?? []) {
+      const normalized = path.normalize(relFile).replace(/^(\.\.(\/|\\|$))+/, '');
+      const src = path.resolve(repoPath, normalized);
+      const dest = path.resolve(wsPath, normalized);
+      if (!src.startsWith(path.resolve(repoPath)) || !dest.startsWith(path.resolve(wsPath))) {
+        continue;
+      }
+      if (fs.existsSync(src)) {
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.copyFileSync(src, dest);
+      }
+    }
+    const { execFile } = await import('node:child_process');
+    const { promisify } = await import('node:util');
+    const execFileAsync = promisify(execFile);
+    for (const cmd of setup.commands ?? []) {
+      const parts = cmd.trim().split(/\s+/);
+      if (parts.length === 0 || !parts[0]) continue;
+      await execFileAsync(parts[0], parts.slice(1), { cwd: wsPath, timeout: 300_000 });
+    }
   }
 
   private loadRepoInstructions(workingDir: string): string | undefined {

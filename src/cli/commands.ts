@@ -412,7 +412,7 @@ export async function handleStop(ctx: CliContext): Promise<number> {
     return 2;
   }
   const run = findRunByIdOrPrefix(ctx.db, rawRunId);
-  await new Orchestrator(ctx.db).stopRun(run.id);
+  await new Orchestrator(ctx.db).stopRun(run.id, undefined, ctx.config.homeDir);
   if (ctx.json) outJson({ runId: run.id, status: 'cancelled' });
   else process.stdout.write(`Stopped run ${run.id.slice(0, 8)}\n`);
   return 0;
@@ -783,7 +783,7 @@ export async function handleAuto(ctx: CliContext): Promise<number> {
   const model = getStringFlag(ctx.args.flags, 'model') ?? ctx.config.defaultModel;
   const workspaceMode = getWorkspaceModeFlag(ctx);
   const autoLand = getBoolFlag(ctx.args.flags, 'land');
-  const autoCommit = getBoolFlag(ctx.args.flags, 'commit');
+  const autoCommit = autoLand || getBoolFlag(ctx.args.flags, 'commit');
   const limitRaw = getStringFlag(ctx.args.flags, 'limit');
   const limit = limitRaw ? Math.max(1, Number(limitRaw)) : 50;
 
@@ -792,9 +792,16 @@ export async function handleAuto(ctx: CliContext): Promise<number> {
   const orchestrator = new Orchestrator(ctx.db);
   const wsMgr = new WorkspaceManager(ctx.db);
 
+  const ac = new AbortController();
+  const onSigint = () => {
+    ac.abort();
+  };
+  process.on('SIGINT', onSigint);
+
   const results: Array<{ taskId: string; title: string; runId: string; status: string; landed?: boolean }> = [];
   let stopReason = 'queue_empty';
 
+  try {
   for (let i = 0; i < limit; i++) {
     const next = taskEngine.getNextReadyTask(proj.id);
     if (!next) {
@@ -814,6 +821,7 @@ export async function handleAuto(ctx: CliContext): Promise<number> {
       workspaceMode,
       homeDir: ctx.config.homeDir,
       review,
+      signal: ac.signal,
       onOutput: ctx.json ? undefined : (chunk) => process.stdout.write(chunk),
     });
 
@@ -844,6 +852,14 @@ export async function handleAuto(ctx: CliContext): Promise<number> {
     if (i + 1 === limit) {
       stopReason = 'limit_reached';
     }
+  }
+  } finally {
+    process.off('SIGINT', onSigint);
+  }
+
+  if (autoLand && results.some((r) => r.landed) && !ctx.json) {
+    process.stdout.write(`\nRunning post-land verification on ${proj.root_path}...\n`);
+    await handleVerify(ctx);
   }
 
   if (ctx.json) {
