@@ -143,17 +143,21 @@ export class WorkspaceManager {
 
     const { stdout } = await execFileAsync(
       'git',
-      ['status', '--porcelain', '--untracked-files=all'],
+      ['status', '--porcelain=v1', '-z', '--untracked-files=all'],
       { cwd: ws.path, maxBuffer: 20 * 1024 * 1024 }
     );
     const modified: string[] = [];
     const untracked: string[] = [];
 
-    for (const line of stdout.split(/\r?\n/)) {
-      if (!line.trim()) continue;
-      const code = line.slice(0, 2);
-      const rawFile = line.slice(3).trim();
-      const file = rawFile.includes(' -> ') ? rawFile.split(' -> ').pop()!.trim() : rawFile;
+    const entries = stdout.split('\0');
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      if (!entry || entry.length < 4) continue;
+      const code = entry.slice(0, 2);
+      const file = entry.slice(3);
+      if (code[0] === 'R' || code[0] === 'C') {
+        i++; // Skip original path in NUL-separated rename/copy entry
+      }
       if (!file || isExcludedPath(file)) continue;
       if (code === '??') {
         untracked.push(file);
