@@ -66,12 +66,16 @@ function resolveByPrefix<T extends { id: string }>(
 }
 
 function findTaskByIdOrPrefix(db: DatabaseSync, idOrPrefix: string): TaskRecord {
-  const rows = db.prepare('SELECT * FROM tasks').all() as unknown as TaskRecord[];
+  const rows = db
+    .prepare(`SELECT * FROM tasks WHERE id = ? OR id LIKE ? || '%' LIMIT 2`)
+    .all(idOrPrefix, idOrPrefix) as unknown as TaskRecord[];
   return resolveByPrefix(rows, idOrPrefix, 'Task');
 }
 
 function findRunByIdOrPrefix(db: DatabaseSync, idOrPrefix: string) {
-  const rows = db.prepare('SELECT * FROM runs').all() as unknown as Array<{
+  const rows = db
+    .prepare(`SELECT * FROM runs WHERE id = ? OR id LIKE ? || '%' LIMIT 2`)
+    .all(idOrPrefix, idOrPrefix) as unknown as Array<{
     id: string;
     task_id: string;
     status: string;

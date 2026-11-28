@@ -3,7 +3,6 @@
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.0.0-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![SQLite](https://img.shields.io/badge/SQLite-node%3Asqlite-003B57?logo=sqlite&logoColor=white)](https://nodejs.org/api/sqlite.html)
-[![Tests](https://img.shields.io/badge/tests-43%20passing-brightgreen)](#testing--verification)
 
 > **A local-first, agent-agnostic control and reliability harness for solo full-stack engineers.**
 
@@ -170,13 +169,14 @@ afh ui                   # Open local web dashboard at http://127.0.0.1:4310
 | `afh plan <taskId>` | Gather context, resolve checks, transition task to `planned` |
 | `afh next` | Show the next ready task (all dependencies completed) |
 | `afh run [taskId] [--adapter agy\|opencode\|claude\|mock] [--model <m>] [--workflow <w>] [--worktree\|--in-place]` | Execute task (omit `taskId` to auto-run next ready task) |
-| `afh auto [--limit N] [--land] [--commit]` | Run all ready tasks sequentially until queue is empty or a task fails |
+| `afh auto [--limit N] [--parallel N] [--land] [--commit]` | Run ready tasks via continuous DAG worker pool (`--parallel > 1` requires worktree mode) |
 | `afh quick "<prompt>" [options]` | Create and run a task in one command |
 | `afh resume <runId> [--adapter ...]` | Resume a failed or interrupted run from its last checkpoint/worktree |
 | `afh stop <runId>` | Cancel an active run |
 | `afh verify [--project <name>]` | Run configured verification checks standalone |
 | `afh diff <runId>` | Show git diff from a run's worktree |
-| `afh land <runId> [--force]` | Apply worktree patch to repository and clean up |
+| `afh land <runId> [--commit] [--force]` | Atomically cherry-pick worktree changes to repository and clean up |
+| `afh undo <runId>` | Revert a landed commit for a run |
 | `afh discard <runId>` | Remove worktree and delete temporary branch |
 | `afh approve list \| accept <id> \| deny <id>` | Manage pending policy approvals |
 | `afh memory add <kind> "<content>" \| approve <id> \| search <q> \| list \| delete <id>` | Manage persistent project knowledge (`decision`, `convention`, `fact`, `lesson`) |
@@ -185,8 +185,8 @@ afh ui                   # Open local web dashboard at http://127.0.0.1:4310
 | `afh logs [taskId]` | Inspect SQLite audit event log |
 | `afh report <runId>` | Print Markdown run report |
 | `afh status` | Print system metrics JSON |
-| `afh doctor` | Check config, SQLite migrations, and installed agent runtimes |
-| `afh ui [--port 4310]` | Start local web dashboard on `127.0.0.1` |
+| `afh doctor [--fix]` | Check config, SQLite migrations, and installed agent runtimes (`--fix` reconciles stale runs, orphan PIDs, and missing worktrees) |
+| `afh ui [--port 4310]` | Start local web dashboard on `127.0.0.1` with live SSE run output streaming (`/api/runs/:id/stream`) |
 
 Pass `--json` to any command for structured JSON output.
 
@@ -207,6 +207,15 @@ Merged in order (later overrides earlier):
   "defaultWorkspaceMode": "worktree",
   "defaultRetryBudget": 2,
   "autoAllowCommands": ["npm", "pnpm"],
+  "modelRouting": {
+    "feature": "gemini-2.5-pro",
+    "documentation": "gemini-2.5-flash"
+  },
+  "extraEnvKeys": ["CUSTOM_API_TOKEN"],
+  "workspaceSetup": {
+    "copyFiles": [".env.example"],
+    "commands": [{ "command": "pnpm", "args": ["install", "--frozen-lockfile"] }]
+  },
   "verificationChecks": [
     { "name": "typecheck", "command": "npm", "args": ["run", "typecheck"] },
     { "name": "test", "command": "npm", "args": ["test"] }
@@ -228,7 +237,8 @@ Loaded skills are automatically injected into the agent prompt by `Orchestrator`
 - **Workspace boundaries:** `fs.read_file` rejects `../` traversal outside the workspace.
 - **Hard-denied commands:** `rm`, `mkfs`, `dd`, `shutdown`, `reboot`, `halt`, and `poweroff` are always denied by `PolicyEngine`, even if added to `autoAllowCommands`.
 - **Approval gating:** Write and exec tool calls require explicit approval unless allowlisted.
-- **Secret redaction:** Bearer tokens, API keys, and sensitive keys (`apiKey`, `token`, `secret`, `password`) are masked in logs and run reports.
+- **Environment scoping:** Agent subprocesses receive a minimal allowlisted environment; provider API keys are scoped per adapter (`agy` receives none, `claude` receives `ANTHROPIC_API_KEY`, `opencode` receives configured provider keys, plus optional `extraEnvKeys`).
+- **Secret redaction & land scan:** Unified secret patterns (`src/core/secrets.ts`) mask credentials in logs/reports and block accidental secret commits on `afh land`.
 - **Local-only UI:** `afh ui` binds strictly to `127.0.0.1`.
 
 ---
@@ -238,7 +248,7 @@ Loaded skills are automatically injected into the agent prompt by `Orchestrator`
 ```bash
 npm run typecheck   # Strict TypeScript check
 npm run build       # Compile TypeScript to dist/
-npm test            # Run all 43 tests across 25 suites
+npm test            # Run all unit & integration tests
 ```
 
 ---
