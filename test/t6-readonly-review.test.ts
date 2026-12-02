@@ -8,6 +8,9 @@ import { AntigravityAdapter } from '../src/adapters/antigravity-adapter.js';
 import { ClaudeCodeAdapter } from '../src/adapters/claude-adapter.js';
 import { OpenCodeAdapter } from '../src/adapters/opencode-adapter.js';
 import type { AgentAdapter, AgentExecutionRequest, AgentExecutionResult, AgentSession, RuntimeCapabilities } from '../src/adapters/types.js';
+import { parseArgs } from '../src/cli/args.js';
+import { handleRunOrQuick } from '../src/cli/commands.js';
+import { loadConfig } from '../src/core/config.js';
 import { Orchestrator } from '../src/core/orchestrator.js';
 import { TaskEngine } from '../src/core/task-engine.js';
 import { openDatabase } from '../src/db/connection.js';
@@ -87,6 +90,78 @@ describe('T6: Read-only reviewer', () => {
       assert.equal(adapter.requests[0]?.readOnly, undefined);
       assert.equal(adapter.requests[1]?.readOnly, true);
     } finally {
+      db.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('wires --review flag from afh run CLI handler to Orchestrator review gate', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'afh-t6-cli-rev-'));
+    const repoDir = path.join(tmpDir, 'repo');
+    const binDir = path.join(tmpDir, 'bin');
+    const logPath = path.join(tmpDir, 'calls.log');
+    fs.mkdirSync(repoDir);
+    fs.mkdirSync(binDir);
+
+    execFileSync('git', ['init'], { cwd: repoDir });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repoDir });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoDir });
+    fs.mkdirSync(path.join(repoDir, '.afh'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repoDir, '.afh', 'config.json'),
+      JSON.stringify({ verificationChecks: [{ name: 'pass', command: 'node', args: ['-e', 'process.exit(0)'] }] }),
+      'utf8'
+    );
+    fs.writeFileSync(path.join(repoDir, 'a.txt'), 'a\n', 'utf8');
+    execFileSync('git', ['add', '.'], { cwd: repoDir });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: repoDir });
+
+    const agyShim = path.join(binDir, 'agy');
+    fs.writeFileSync(
+      agyShim,
+      `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
+const args = process.argv.slice(2);
+const pIdx = args.indexOf('-p');
+const prompt = pIdx !== -1 ? args[pIdx + 1] : '';
+fs.appendFileSync(${JSON.stringify(logPath)}, prompt.includes('Fresh-Context Code & Integration Review') ? 'review\\n' : 'exec\\n');
+if (prompt.includes('Fresh-Context Code & Integration Review')) {
+  console.log(JSON.stringify({ conversation_id: 'conv_rev', status: 'SUCCESS', structured_output: { approved: true, issues: [] }, response: 'REVIEW_APPROVED' }));
+} else {
+  fs.writeFileSync(path.join(process.cwd(), 'out.txt'), 'change\\n');
+  console.log(JSON.stringify({ conversation_id: 'conv_exec', status: 'SUCCESS', response: 'done' }));
+}
+`,
+      { mode: 0o755 }
+    );
+
+    const prevPath = process.env.PATH;
+    process.env.PATH = `${binDir}:${prevPath ?? ''}`;
+    const db = openDatabase(':memory:');
+    try {
+      runMigrations(db);
+      const repos = createRepositories(db);
+      const proj = repos.projects.create({ name: 'T6CLI', rootPath: repoDir });
+      const task = new TaskEngine(db).createTask({ projectId: proj.id, title: 'CLI Review', description: 'D', type: 'feature' });
+      const cfg = loadConfig(process.env, repoDir);
+      cfg.homeDir = tmpDir;
+
+      const code = await handleRunOrQuick(
+        {
+          db,
+          config: cfg,
+          cwd: repoDir,
+          args: parseArgs(['run', task.id, '--adapter', 'agy', '--worktree', '--review']),
+          json: true,
+        },
+        false
+      );
+      assert.equal(code, 0);
+      const calls = fs.readFileSync(logPath, 'utf8').trim().split('\n');
+      assert.deepEqual(calls, ['exec', 'review']);
+    } finally {
+      process.env.PATH = prevPath;
       db.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

@@ -323,6 +323,7 @@ export async function handleRunOrQuick(ctx: CliContext, isQuick: boolean): Promi
   const model = getStringFlag(ctx.args.flags, 'model') ?? ctx.config.defaultModel;
   const workflowName = getStringFlag(ctx.args.flags, 'workflow');
   const workspaceMode = getWorkspaceModeFlag(ctx);
+  const review = getBoolFlag(ctx.args.flags, 'review');
   const adapter = new AdapterRegistry().get(adapterName);
 
   let taskId: string;
@@ -374,6 +375,7 @@ export async function handleRunOrQuick(ctx: CliContext, isQuick: boolean): Promi
       model,
       workflowName,
       workspaceMode,
+      review,
       homeDir: ctx.config.homeDir,
       signal: controller.signal,
       onOutput: ctx.json ? undefined : (chunk) => process.stdout.write(chunk),
@@ -410,6 +412,7 @@ export async function handleResume(ctx: CliContext): Promise<number> {
   const res = await new Orchestrator(ctx.db).resumeRun(run.id, adapter, {
     homeDir: ctx.config.homeDir,
     model: getStringFlag(ctx.args.flags, 'model'),
+    review: getBoolFlag(ctx.args.flags, 'review'),
   });
   if (ctx.json) outJson(res);
   else process.stdout.write(`Resumed run ${res.runId.slice(0, 8)}: ${res.status} — ${res.summary}\n`);
