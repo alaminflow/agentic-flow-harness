@@ -60,7 +60,7 @@ export class Logger {
 
     const line = this.json
       ? JSON.stringify(entry)
-      : `[${entry.timestamp}] ${level.toUpperCase()}: ${message}${entry.context ? ` ${JSON.stringify(entry.context)}` : ''}`;
+      : `[${entry.timestamp}] ${level.toUpperCase()}: ${entry.message}${entry.context ? ` ${JSON.stringify(entry.context)}` : ''}`;
 
     if (level === 'error' || level === 'warn') {
       process.stderr.write(line + '\n');

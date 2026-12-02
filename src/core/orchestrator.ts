@@ -436,10 +436,25 @@ export class Orchestrator {
       let execResult;
       let outputBuffer = '';
       let outputTimer: NodeJS.Timeout | undefined;
-      const flushOutput = () => {
+      const flushOutput = (final = false) => {
         if (!outputBuffer) return;
-        const chunk = redactSecrets(outputBuffer);
-        outputBuffer = '';
+        let toFlush = outputBuffer;
+        if (!final) {
+          const nlIdx = outputBuffer.lastIndexOf('\n');
+          if (nlIdx !== -1) {
+            toFlush = outputBuffer.slice(0, nlIdx + 1);
+            outputBuffer = outputBuffer.slice(nlIdx + 1);
+          } else if (outputBuffer.length > 256) {
+            toFlush = outputBuffer.slice(0, outputBuffer.length - 256);
+            outputBuffer = outputBuffer.slice(outputBuffer.length - 256);
+          } else {
+            return;
+          }
+        } else {
+          outputBuffer = '';
+        }
+        const chunk = redactSecrets(toFlush);
+        if (!chunk) return;
         try {
           this.repos.events.append('run.output', { chunk }, { taskId: task.id, runId: run.id });
           this.db
@@ -458,18 +473,18 @@ export class Orchestrator {
         }
       };
       const wrappedOnOutput = (chunk: string) => {
-        options.onOutput?.(chunk);
+        options.onOutput?.(redactSecrets(chunk));
         outputBuffer += chunk;
         if (outputBuffer.length >= 4096) {
           if (outputTimer) {
             clearTimeout(outputTimer);
             outputTimer = undefined;
           }
-          flushOutput();
+          flushOutput(false);
         } else if (!outputTimer) {
           outputTimer = setTimeout(() => {
             outputTimer = undefined;
-            flushOutput();
+            flushOutput(false);
           }, 250);
           outputTimer.unref?.();
         }
@@ -502,7 +517,7 @@ export class Orchestrator {
         });
       } finally {
         if (outputTimer) clearTimeout(outputTimer);
-        flushOutput();
+        flushOutput(true);
         fs.rmSync(pidFile, { force: true });
       }
 
@@ -546,7 +561,7 @@ export class Orchestrator {
       }
 
       if (!execResult.success) {
-        lastFeedback = execResult.errorOutput || execResult.output || 'Agent execution failed.';
+        lastFeedback = redactSecrets(execResult.errorOutput || execResult.output || 'Agent execution failed.');
         this.repos.runs.updateStatus(run.id, 'failed', lastFeedback);
         if (execResult.quotaExceeded) {
           break;
@@ -773,7 +788,7 @@ export class Orchestrator {
       changedFiles,
     };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = redactSecrets(err instanceof Error ? err.message : String(err));
       if (!lastRunId) {
         const fallbackRun = this.repos.runs.create(task.id, options.adapter.name);
         lastRunId = fallbackRun.id;

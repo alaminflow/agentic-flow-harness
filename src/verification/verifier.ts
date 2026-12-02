@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 import type { DatabaseSync } from 'node:sqlite';
 import { createRepositories } from '../db/repositories.js';
 import type { VerificationRecord } from '../db/types.js';
+import { redactSecrets } from '../core/redact.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -130,7 +131,12 @@ export class Verifier {
     const passed = failedChecks.length === 0;
     const status = passed ? 'passed' : 'failed';
 
-    const feedback = passed
+    const redactedChecks = checks.map((c) => ({
+      ...c,
+      stdout: redactSecrets(c.stdout),
+      stderr: redactSecrets(c.stderr),
+    }));
+    const rawFeedback = passed
       ? `All ${checks.length} verification check(s) passed.`
       : failedChecks
           .map(
@@ -138,6 +144,7 @@ export class Verifier {
               `Check "${c.name}" failed (${c.failureClass}, exit ${c.exitCode}): ${c.stderr || c.stdout || 'no output'}`
           )
           .join('\n');
+    const feedback = redactSecrets(rawFeedback);
 
     const id = crypto.randomUUID();
     this.db
@@ -152,7 +159,7 @@ export class Verifier {
         profile.name,
         status,
         feedback,
-        JSON.stringify(checks)
+        JSON.stringify(redactedChecks)
       );
 
     this.repos.events.append(
@@ -165,6 +172,6 @@ export class Verifier {
       .prepare('SELECT * FROM verifications WHERE id = ?')
       .get(id) as unknown as VerificationRecord;
 
-    return { record, passed, checks, feedback };
+    return { record, passed, checks: redactedChecks, feedback };
   }
 }

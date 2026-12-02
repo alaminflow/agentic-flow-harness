@@ -26,7 +26,7 @@ const IGNORED_SEGMENT_RE = /(^|\/)(node_modules|dist|\.next|\.turbo|\.afh)(\/|$)
 const SECRET_FILE_RE = /(^|\/)\.env(\.[^/]+)?$/;
 const ALLOWED_ENV_RE = /(^|\/)\.env\.(example|sample|template)$/;
 
-export function scanChangesForSecrets(files: string[], patch: string): string[] {
+export function scanChangesForSecrets(files: string[], patch: string, wsPath?: string): string[] {
   const findings: string[] = [];
   for (const file of files) {
     if (SECRET_FILE_RE.test(file) && !ALLOWED_ENV_RE.test(file)) {
@@ -39,6 +39,26 @@ export function scanChangesForSecrets(files: string[], patch: string): string[] 
     for (const { label, re } of SECRET_PATTERNS) {
       if (re.test(content)) {
         findings.push(label);
+      }
+    }
+  }
+  if (wsPath && (patch.includes('GIT binary patch') || patch.includes('Binary files '))) {
+    const MAX_BIN_SCAN = 5 * 1024 * 1024;
+    for (const file of files) {
+      const fullPath = path.join(wsPath, file);
+      try {
+        const st = fs.statSync(fullPath);
+        if (!st.isFile() || st.size > MAX_BIN_SCAN) continue;
+        const buf = fs.readFileSync(fullPath);
+        if (!buf.includes(0)) continue;
+        const text = buf.toString('latin1');
+        for (const { label, re } of SECRET_PATTERNS) {
+          if (re.test(text)) {
+            findings.push(`${label} (binary: ${file})`);
+          }
+        }
+      } catch {
+        // Ignore unreadable file
       }
     }
   }
@@ -284,7 +304,7 @@ export class WorkspaceManager {
     });
 
     if (!allowSecrets) {
-      const secretFindings = scanChangesForSecrets(allFiles, patch);
+      const secretFindings = scanChangesForSecrets(allFiles, patch, ws.path);
       if (secretFindings.length > 0) {
         throw new WorkspaceError(
           `Blocked landing due to potential secret(s): ${secretFindings.join(', ')}. Inspect with "afh diff" or pass --allow-secrets to override.`

@@ -4,10 +4,17 @@ import { DatabaseSync } from 'node:sqlite';
 
 export function openDatabase(dbPath: string): DatabaseSync {
   if (dbPath !== ':memory:') {
-    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 });
   }
 
   const db = new DatabaseSync(dbPath);
+  if (dbPath !== ':memory:') {
+    try {
+      fs.chmodSync(dbPath, 0o600);
+    } catch {
+      // Ignore chmod errors on non-POSIX filesystems
+    }
+  }
   db.exec('PRAGMA journal_mode = WAL;');
   db.exec('PRAGMA foreign_keys = ON;');
   db.exec('PRAGMA busy_timeout = 5000;');
