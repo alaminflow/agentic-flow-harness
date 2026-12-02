@@ -338,9 +338,25 @@ export class Orchestrator {
         this.repos.runs.updateStatus(run.id, 'running');
 
       // Set up isolated git worktree on first attempt if in worktree mode inside a git repo
-      if (
+      if (workspaceId) {
+        const existing = wsMgr.getById(workspaceId);
+        if (existing && fs.existsSync(existing.path)) {
+          workingDir = existing.path;
+          wsMgr.attachRun(workspaceId, run.id);
+        } else if (
+          effectiveWorkspaceMode === 'worktree' &&
+          fs.existsSync(path.join(project.root_path, '.git'))
+        ) {
+          const branchName = `afh/${task.id.slice(0, 8)}-${run.id.slice(0, 6)}`;
+          const ws = await wsMgr.createWorktree(project.id, project.root_path, branchName, run.id);
+          workspaceId = ws.id;
+          workingDir = ws.path;
+          await this.bootstrapWorktree(project.root_path, ws.path, cfg.workspaceSetup, options.onOutput);
+        } else {
+          throw new Error(`Workspace "${workspaceId}" is missing on disk and cannot be recreated.`);
+        }
+      } else if (
         effectiveWorkspaceMode === 'worktree' &&
-        !workspaceId &&
         fs.existsSync(path.join(project.root_path, '.git'))
       ) {
         const branchName = `afh/${task.id.slice(0, 8)}-${run.id.slice(0, 6)}`;
@@ -348,12 +364,6 @@ export class Orchestrator {
         workspaceId = ws.id;
         workingDir = ws.path;
         await this.bootstrapWorktree(project.root_path, ws.path, cfg.workspaceSetup, options.onOutput);
-      } else if (workspaceId) {
-        const existing = wsMgr.getById(workspaceId);
-        if (existing && fs.existsSync(existing.path)) {
-          workingDir = existing.path;
-          wsMgr.attachRun(workspaceId, run.id);
-        }
       }
 
       const context = retrieveContext(workingDir, {

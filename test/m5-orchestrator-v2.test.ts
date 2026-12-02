@@ -138,4 +138,74 @@ describe('Milestone 5: Orchestrator v2 (plan, worktree run, resume, report)', ()
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('recreates a fresh worktree on resume when the previous worktree was pruned from disk', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'afh-m5-pruned-'));
+    const repoDir = path.join(tmpDir, 'repo');
+    const homeDir = path.join(tmpDir, 'home');
+    const wtBase = path.join(tmpDir, 'wt');
+    fs.mkdirSync(repoDir, { recursive: true });
+    fs.mkdirSync(homeDir, { recursive: true });
+
+    await execFileAsync('git', ['init'], { cwd: repoDir });
+    await execFileAsync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoDir });
+    await execFileAsync('git', ['config', 'user.name', 'Test'], { cwd: repoDir });
+    fs.writeFileSync(path.join(repoDir, 'README.md'), 'init\n');
+    await execFileAsync('git', ['add', '.'], { cwd: repoDir });
+    await execFileAsync('git', ['commit', '-m', 'init'], { cwd: repoDir });
+
+    const db = openDatabase(':memory:');
+    try {
+      runMigrations(db);
+      const proj = new ProjectRegistry(db).registerProject('PrunedWT', repoDir);
+      const task = new TaskEngine(db).createTask({
+        projectId: proj.id,
+        title: 'Pruned worktree resume',
+        description: 'Must not run in-place if worktree was deleted',
+        type: 'feature',
+        retryBudget: 0,
+      });
+
+      const verificationProfile = {
+        name: 'node-check',
+        checks: [{ name: 'ok', command: process.execPath, args: ['-e', 'process.exit(0)'] }],
+      };
+      const orchestrator = new Orchestrator(db);
+      const failRes = await orchestrator.runTask({
+        taskId: task.id,
+        homeDir,
+        workspaceMode: 'worktree',
+        worktreeBaseDir: wtBase,
+        verificationProfile,
+        adapter: new MockAgentAdapter(async (req) => {
+          fs.writeFileSync(path.join(req.workingDirectory, 'partial.txt'), 'wip\n');
+          return { output: '', errorOutput: 'boom', exitCode: 1 };
+        }),
+      });
+      assert.equal(failRes.status, 'failed');
+      assert.ok(failRes.workspaceId);
+
+      const wsMgr = new WorkspaceManager(db, wtBase);
+      const oldWs = wsMgr.getById(failRes.workspaceId);
+      assert.ok(oldWs);
+      fs.rmSync(oldWs.path, { recursive: true, force: true });
+
+      let resumedWorkingDir = '';
+      const resumeRes = await orchestrator.resumeRun(
+        failRes.runId,
+        new MockAgentAdapter(async (req) => {
+          resumedWorkingDir = req.workingDirectory;
+          return { output: 'recovered in fresh worktree', exitCode: 0 };
+        }),
+        { homeDir, workspaceMode: 'worktree', worktreeBaseDir: wtBase, verificationProfile }
+      );
+      assert.equal(resumeRes.status, 'completed');
+      assert.notEqual(resumedWorkingDir, repoDir);
+      assert.ok(resumeRes.workspaceId);
+      assert.notEqual(resumeRes.workspaceId, failRes.workspaceId);
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
