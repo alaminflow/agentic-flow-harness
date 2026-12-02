@@ -64,8 +64,9 @@ export function createUiServer(db: DatabaseSync, opts?: { homeDir?: string }): h
   const memory = new MemoryStore(db);
   const wsMgr = new WorkspaceManager(db);
   const repos = createRepositories(db);
+  const activeSseStreams = new Set<http.ServerResponse>();
 
-  return http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => {
     const method = req.method ?? 'GET';
     const parsedUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
     const pathname = parsedUrl.pathname;
@@ -139,7 +140,9 @@ export function createUiServer(db: DatabaseSync, opts?: { homeDir?: string }): h
           return;
         }
         const sessions = repos.sessions.listByRun(runId);
-        const events = db.prepare('SELECT * FROM events WHERE run_id = ? ORDER BY id ASC').all(runId);
+        const events = (
+          db.prepare('SELECT * FROM events WHERE run_id = ? ORDER BY id DESC LIMIT 500').all(runId) as Array<Record<string, unknown>>
+        ).reverse();
         const verifications = db.prepare('SELECT * FROM verifications WHERE run_id = ?').all(runId);
         const toolCalls = db.prepare('SELECT * FROM tool_calls WHERE run_id = ?').all(runId);
         const workspace = wsMgr.getByRunId(runId);
@@ -164,24 +167,45 @@ export function createUiServer(db: DatabaseSync, opts?: { homeDir?: string }): h
         const rawLastId = req.headers['last-event-id'];
         const parsedLastId = typeof rawLastId === 'string' ? Number(rawLastId) : 0;
         let lastEventId = Number.isFinite(parsedLastId) && parsedLastId > 0 ? parsedLastId : 0;
-        const push = () => {
-          const events = db
-            .prepare('SELECT * FROM events WHERE run_id = ? AND id > ? ORDER BY id ASC')
-            .all(runId, lastEventId) as Array<{ id: number }>;
-          for (const ev of events) {
-            lastEventId = ev.id;
-            res.write(`id: ${ev.id}\ndata: ${JSON.stringify(ev)}\n\n`);
-          }
-          const latest = repos.runs.findById(runId);
-          if (!latest || ['completed', 'failed', 'cancelled'].includes(latest.status)) {
-            res.write(`event: done\ndata: ${JSON.stringify({ status: latest?.status ?? 'unknown' })}\n\n`);
-            clearInterval(timer);
+        let tickCount = 0;
+        activeSseStreams.add(res);
+        const closeStream = () => {
+          clearInterval(timer);
+          activeSseStreams.delete(res);
+          if (!res.writableEnded) {
             res.end();
           }
         };
+        const push = () => {
+          try {
+            if (res.writableEnded || res.destroyed) {
+              closeStream();
+              return;
+            }
+            const events = db
+              .prepare('SELECT * FROM events WHERE run_id = ? AND id > ? ORDER BY id ASC')
+              .all(runId, lastEventId) as Array<{ id: number }>;
+            for (const ev of events) {
+              lastEventId = ev.id;
+              res.write(`id: ${ev.id}\ndata: ${JSON.stringify(ev)}\n\n`);
+            }
+            tickCount++;
+            if (events.length === 0 && tickCount % 15 === 0) {
+              res.write(': keepalive\n\n');
+            }
+            const latest = repos.runs.findById(runId);
+            if (!latest || ['completed', 'failed', 'cancelled'].includes(latest.status)) {
+              res.write(`event: done\ndata: ${JSON.stringify({ status: latest?.status ?? 'unknown' })}\n\n`);
+              closeStream();
+            }
+          } catch {
+            closeStream();
+          }
+        };
         const timer = setInterval(push, 1000);
+        timer.unref?.();
         push();
-        req.on('close', () => clearInterval(timer));
+        req.on('close', closeStream);
         return;
       }
 
@@ -221,4 +245,15 @@ export function createUiServer(db: DatabaseSync, opts?: { homeDir?: string }): h
       sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
     }
   });
+
+  server.on('close', () => {
+    for (const stream of activeSseStreams) {
+      if (!stream.writableEnded) {
+        stream.end();
+      }
+    }
+    activeSseStreams.clear();
+  });
+
+  return server;
 }

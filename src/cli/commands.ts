@@ -808,14 +808,31 @@ export async function handleStatus(ctx: CliContext): Promise<number> {
 }
 
 export async function handleUi(ctx: CliContext): Promise<number> {
-  const port = Number(getStringFlag(ctx.args.flags, 'port') ?? ctx.config.uiPort);
+  const portRaw = getStringFlag(ctx.args.flags, 'port');
+  const port = portRaw !== undefined ? Number(portRaw) : ctx.config.uiPort;
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    process.stderr.write(`Invalid --port value "${portRaw}". Expected 0..65535.\n`);
+    return 2;
+  }
   const server = createUiServer(ctx.db, { homeDir: ctx.config.homeDir });
-  await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve));
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(port, '127.0.0.1', () => {
+        server.off('error', reject);
+        resolve();
+      });
+    });
+  } catch (err) {
+    process.stderr.write(`Failed to start UI server on 127.0.0.1:${port}: ${err instanceof Error ? err.message : String(err)}\n`);
+    return 1;
+  }
   process.stdout.write(`AFH Dashboard running at http://127.0.0.1:${port} (Press Ctrl+C to stop)\n`);
 
   await new Promise<void>((resolve) => {
     const shutdown = () => {
       server.close(() => resolve());
+      server.closeAllConnections?.();
     };
     process.once('SIGINT', shutdown);
     process.once('SIGTERM', shutdown);

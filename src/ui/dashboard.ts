@@ -127,6 +127,7 @@ export function renderDashboardHtml(): string {
       document.getElementById('run-detail').style.display = 'block';
       document.getElementById('run-detail-json').textContent = JSON.stringify(data, null, 2);
       const term = document.getElementById('run-terminal');
+      const seenEventIds = new Set((data.events || []).map(e => e.id));
       term.textContent = (data.events || [])
         .filter(e => e.event_type === 'run.output')
         .map(e => { try { return JSON.parse(e.payload_json).chunk || ''; } catch { return ''; } })
@@ -136,6 +137,8 @@ export function renderDashboardHtml(): string {
         activeEventSource.onmessage = (msg) => {
           try {
             const ev = JSON.parse(msg.data);
+            if (seenEventIds.has(ev.id)) return;
+            seenEventIds.add(ev.id);
             if (ev.event_type === 'run.output') {
               const p = JSON.parse(ev.payload_json);
               if (p.chunk) {

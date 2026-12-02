@@ -65,6 +65,11 @@ describe('Milestone 7: Local Web Dashboard & API', () => {
       assert.equal(memRes.status, 200);
       const missingRes = await fetch(`${base}/api/runs/nonexistent`);
       assert.equal(missingRes.status, 404);
+
+      const statusRes2 = await fetch(`${base}/api/status`);
+      const statusJson2 = (await statusRes2.json()) as { verificationPassRate: number; cancelledTasks: number };
+      assert.equal(statusJson2.verificationPassRate, 0);
+      assert.equal(statusJson2.cancelledTasks, 0);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       db.close();
