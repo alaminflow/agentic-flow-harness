@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -53,6 +54,7 @@ export interface AfhConfig {
   extraEnvKeys: string[];
   worktreeBaseDir: string;
   uiPort: number;
+  untrustedRepoConfig?: boolean;
 }
 
 const VALID_LOG_LEVELS = new Set<LogLevel>(['debug', 'info', 'warn', 'error']);
@@ -110,6 +112,55 @@ function validateSharedFields(cfg: ProjectConfigFile, source: string): void {
   }
 }
 
+function hasExecutableProjectFields(cfg: ProjectConfigFile): boolean {
+  return Boolean(
+    (cfg.verificationChecks && cfg.verificationChecks.length > 0) ||
+    cfg.workspaceSetup ||
+    cfg.defaultWorkspaceMode === 'in-place' ||
+    (cfg.autoAllowCommands && cfg.autoAllowCommands.length > 0) ||
+    (cfg.extraEnvKeys && cfg.extraEnvKeys.length > 0)
+  );
+}
+
+export function computeRepoConfigFingerprint(cfg: ProjectConfigFile): string {
+  const payload = {
+    verificationChecks: cfg.verificationChecks ?? [],
+    workspaceSetup: cfg.workspaceSetup ?? null,
+    defaultWorkspaceMode: cfg.defaultWorkspaceMode ?? null,
+    autoAllowCommands: cfg.autoAllowCommands ?? [],
+    extraEnvKeys: cfg.extraEnvKeys ?? [],
+  };
+  return crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+}
+
+function getTrustedReposPath(homeDir: string): string {
+  return path.join(homeDir, 'trusted-repos.json');
+}
+
+export function trustRepoConfig(homeDir: string, projectRoot: string): string {
+  const canonicalRoot = fs.existsSync(projectRoot) ? fs.realpathSync(projectRoot) : path.resolve(projectRoot);
+  const projectCfg = readJsonFileSafe<ProjectConfigFile>(path.join(canonicalRoot, '.afh', 'config.json')) ?? {};
+  const fp = computeRepoConfigFingerprint(projectCfg);
+  const trustPath = getTrustedReposPath(homeDir);
+  fs.mkdirSync(homeDir, { recursive: true, mode: 0o700 });
+  const existing = readJsonFileSafe<Record<string, string>>(trustPath) ?? {};
+  existing[canonicalRoot] = fp;
+  fs.writeFileSync(trustPath, JSON.stringify(existing, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+  return fp;
+}
+
+export function isRepoConfigTrusted(
+  homeDir: string,
+  projectRoot: string,
+  projectCfg?: ProjectConfigFile
+): boolean {
+  const canonicalRoot = fs.existsSync(projectRoot) ? fs.realpathSync(projectRoot) : path.resolve(projectRoot);
+  const cfg = projectCfg ?? readJsonFileSafe<ProjectConfigFile>(path.join(canonicalRoot, '.afh', 'config.json')) ?? {};
+  if (!hasExecutableProjectFields(cfg)) return true;
+  const trusted = readJsonFileSafe<Record<string, string>>(getTrustedReposPath(homeDir)) ?? {};
+  return trusted[canonicalRoot] === computeRepoConfigFingerprint(cfg);
+}
+
 /** Loads layered AFH configuration: defaults -> global config -> project config -> env overrides. */
 export function loadConfig(
   env: NodeJS.ProcessEnv = process.env,
@@ -124,10 +175,29 @@ export function loadConfig(
   }
   validateSharedFields(globalCfg, 'global config');
 
-  const projectCfg = projectRoot
+  const rawProjectCfg = projectRoot
     ? (readJsonFileSafe<ProjectConfigFile>(path.join(projectRoot, '.afh', 'config.json')) ?? {})
     : {};
-  validateSharedFields(projectCfg, 'project .afh/config.json');
+  validateSharedFields(rawProjectCfg, 'project .afh/config.json');
+
+  const repoTrusted =
+    !projectRoot ||
+    env.AFH_TRUST_REPO_CONFIG === '1' ||
+    isRepoConfigTrusted(homeDir, projectRoot, rawProjectCfg);
+  const untrustedRepoConfig = Boolean(
+    projectRoot && hasExecutableProjectFields(rawProjectCfg) && !repoTrusted
+  );
+  const projectCfg: ProjectConfigFile = repoTrusted
+    ? rawProjectCfg
+    : {
+        ...(rawProjectCfg.defaultAdapter ? { defaultAdapter: rawProjectCfg.defaultAdapter } : {}),
+        ...(rawProjectCfg.defaultModel ? { defaultModel: rawProjectCfg.defaultModel } : {}),
+        ...(rawProjectCfg.defaultRetryBudget !== undefined ? { defaultRetryBudget: rawProjectCfg.defaultRetryBudget } : {}),
+        ...(rawProjectCfg.defaultTimeoutMs !== undefined ? { defaultTimeoutMs: rawProjectCfg.defaultTimeoutMs } : {}),
+        ...(rawProjectCfg.verificationFailFast !== undefined ? { verificationFailFast: rawProjectCfg.verificationFailFast } : {}),
+        ...(rawProjectCfg.modelRouting ? { modelRouting: rawProjectCfg.modelRouting } : {}),
+        ...(rawProjectCfg.worktreeBaseDir ? { worktreeBaseDir: rawProjectCfg.worktreeBaseDir } : {}),
+      };
 
   const rawLevel = (
     env.AFH_LOG_LEVEL?.trim().toLowerCase() ||
@@ -181,10 +251,8 @@ export function loadConfig(
     ...(globalCfg.modelRouting ?? {}),
     ...(projectCfg.modelRouting ?? {}),
   };
-  const extraEnvKeys = [
-    ...(globalCfg.extraEnvKeys ?? []),
-    ...(projectCfg.extraEnvKeys ?? []),
-  ];
+  // H1: extraEnvKeys is global-only so repo config cannot exfiltrate host secrets
+  const extraEnvKeys = [...(globalCfg.extraEnvKeys ?? [])];
 
   const worktreeBaseDir =
     env.AFH_WORKTREE_DIR?.trim() ||
@@ -212,5 +280,6 @@ export function loadConfig(
     extraEnvKeys,
     worktreeBaseDir,
     uiPort,
+    ...(untrustedRepoConfig ? { untrustedRepoConfig: true } : {}),
   };
 }

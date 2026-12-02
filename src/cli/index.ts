@@ -26,6 +26,7 @@ import {
   handleStatus,
   handleStop,
   handleTask,
+  handleTrust,
   handleUi,
   handleUndo,
   handleVerify,
@@ -213,6 +214,8 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<nu
     switch (command) {
       case 'init':
         return await handleInit(ctx);
+      case 'trust':
+        return await handleTrust(ctx);
       case 'intake':
         return await handleIntake(ctx);
       case 'project':

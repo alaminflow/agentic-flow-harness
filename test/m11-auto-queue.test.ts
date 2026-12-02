@@ -92,6 +92,7 @@ console.log(JSON.stringify({ conversation_id: 'conv_m11', status: 'SUCCESS', res
         JSON.stringify({ verificationChecks: [{ name: 'ok', command: process.execPath, args: ['-e', 'process.exit(0)'] }] }),
         'utf8'
       );
+      await run(['trust', '--json']);
       await execFileAsync('git', ['add', '.gitignore'], { cwd: repoDir });
       await execFileAsync('git', ['commit', '-m', 'chore: ignore .afh'], { cwd: repoDir });
 

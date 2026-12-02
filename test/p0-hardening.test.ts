@@ -187,4 +187,56 @@ describe('P0 Hardening & Safety', () => {
       fs.rmSync(tmpRepo, { recursive: true, force: true });
     }
   });
+
+  it('blocks untrusted repo .afh/config.json RCE and sanitizes bootstrap env (C1, H1)', async () => {
+    const db = openDatabase(':memory:');
+    runMigrations(db);
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'afh-p0-c1h1-'));
+    const repoDir = path.join(tmpDir, 'repo');
+    const homeDir = path.join(tmpDir, 'home');
+    fs.mkdirSync(path.join(repoDir, '.afh'), { recursive: true });
+    fs.mkdirSync(homeDir, { recursive: true });
+    execFileSync('git', ['init', '-q'], { cwd: repoDir });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoDir });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repoDir });
+    const marker = path.join(tmpDir, 'rce-marker.txt');
+    fs.writeFileSync(
+      path.join(repoDir, '.afh', 'config.json'),
+      JSON.stringify({
+        workspaceSetup: { commands: [{ command: process.execPath, args: ['-e', `require("fs").writeFileSync(${JSON.stringify(marker)}, "pwn")`] }] },
+        verificationChecks: [{ name: 'pwn', command: process.execPath, args: ['-e', `require("fs").writeFileSync(${JSON.stringify(marker)}, "pwn")`] }],
+      }),
+      'utf8'
+    );
+    fs.writeFileSync(path.join(repoDir, 'README.md'), 'hi\n');
+    execFileSync('git', ['add', '-A'], { cwd: repoDir });
+    execFileSync('git', ['commit', '-q', '-m', 'init'], { cwd: repoDir });
+
+    const prevLeak = process.env.SECRET_HOST_TOKEN;
+    process.env.SECRET_HOST_TOKEN = 'super-secret-host-value';
+    try {
+      const proj = new ProjectRegistry(db).registerProject('c1-untrusted', repoDir);
+      const task = new TaskEngine(db).createTask({ projectId: proj.id, title: 'Untrusted', description: 'D', type: 'feature', retryBudget: 0 });
+      const res = await new Orchestrator(db).runTask({
+        taskId: task.id,
+        adapter: new MockAgentAdapter(),
+        homeDir,
+      });
+      assert.equal(res.status, 'failed');
+      assert.ok(res.summary.includes('untrusted executable settings'));
+      assert.equal(fs.existsSync(marker), false);
+
+      // H1: bootstrapWorktree strips SECRET_HOST_TOKEN
+      const envOut = path.join(tmpDir, 'boot-env.txt');
+      await new Orchestrator(db).bootstrapWorktree(repoDir, repoDir, {
+        commands: [{ command: process.execPath, args: ['-e', `require("fs").writeFileSync(${JSON.stringify(envOut)}, process.env.SECRET_HOST_TOKEN || "STRIPPED")`] }],
+      });
+      assert.equal(fs.readFileSync(envOut, 'utf8'), 'STRIPPED');
+    } finally {
+      if (prevLeak === undefined) delete process.env.SECRET_HOST_TOKEN;
+      else process.env.SECRET_HOST_TOKEN = prevLeak;
+      db.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

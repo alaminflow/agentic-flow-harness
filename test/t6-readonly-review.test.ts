@@ -10,7 +10,7 @@ import { OpenCodeAdapter } from '../src/adapters/opencode-adapter.js';
 import type { AgentAdapter, AgentExecutionRequest, AgentExecutionResult, AgentSession, RuntimeCapabilities } from '../src/adapters/types.js';
 import { parseArgs } from '../src/cli/args.js';
 import { handleRunOrQuick } from '../src/cli/commands.js';
-import { loadConfig } from '../src/core/config.js';
+import { loadConfig, trustRepoConfig } from '../src/core/config.js';
 import { Orchestrator } from '../src/core/orchestrator.js';
 import { TaskEngine } from '../src/core/task-engine.js';
 import { openDatabase } from '../src/db/connection.js';
@@ -154,6 +154,7 @@ if (prompt.includes('Fresh-Context Code & Integration Review')) {
       const task = new TaskEngine(db).createTask({ projectId: proj.id, title: 'CLI Review', description: 'D', type: 'feature' });
       const cfg = loadConfig(process.env, repoDir);
       cfg.homeDir = tmpDir;
+      trustRepoConfig(tmpDir, repoDir);
 
       const code = await handleRunOrQuick(
         {
@@ -194,6 +195,7 @@ if (prompt.includes('Fresh-Context Code & Integration Review')) {
       const task = new TaskEngine(db).createTask({ projectId: proj.id, title: 'Review mut', description: 'D', type: 'feature', retryBudget: 0 });
       const cfg = loadConfig(process.env, repoDir);
       cfg.homeDir = tmpDir;
+      trustRepoConfig(tmpDir, repoDir);
 
       // 1. CLI rejects --review --in-place
       const cliCode = await handleRunOrQuick(

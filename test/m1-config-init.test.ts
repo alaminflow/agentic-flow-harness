@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { openDatabase } from '../src/db/connection.js';
 import { runMigrations } from '../src/db/migrator.js';
-import { loadConfig, ConfigError } from '../src/core/config.js';
+import { loadConfig, ConfigError, trustRepoConfig } from '../src/core/config.js';
 import { redactSecrets, redactValue } from '../src/core/redact.js';
 import { analyzeRepository, ProjectRegistry } from '../src/core/project-registry.js';
 
@@ -39,6 +39,12 @@ describe('Milestone 1: Layered config, redaction & full-stack profiling', () => 
         JSON.stringify({ defaultAdapter: 'opencode', defaultWorkspaceMode: 'in-place' })
       );
 
+      const untrustedCfg = loadConfig({ AFH_HOME: homeDir }, repoDir);
+      assert.equal(untrustedCfg.defaultAdapter, 'opencode'); // inert hint still loads
+      assert.equal(untrustedCfg.defaultWorkspaceMode, 'worktree'); // in-place blocked until trusted
+      assert.equal(untrustedCfg.untrustedRepoConfig, true);
+
+      trustRepoConfig(homeDir, repoDir);
       const cfg = loadConfig({ AFH_HOME: homeDir }, repoDir);
       assert.equal(cfg.defaultAdapter, 'opencode'); // project overrides global
       assert.equal(cfg.defaultRetryBudget, 3); // inherited from global

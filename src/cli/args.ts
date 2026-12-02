@@ -13,6 +13,7 @@ const BOOLEAN_FLAGS = new Set([
   'allow-secrets',
   'allow-unverified',
   'review',
+  'trust-repo-config',
   'dry-run',
   'local',
   'land',

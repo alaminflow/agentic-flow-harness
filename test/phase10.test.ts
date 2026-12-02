@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { openDatabase } from '../src/db/connection.js';
+import { trustRepoConfig } from '../src/core/config.js';
 import { runMigrations } from '../src/db/migrator.js';
 import { ProjectRegistry } from '../src/core/project-registry.js';
 import { TaskEngine } from '../src/core/task-engine.js';
@@ -23,6 +24,10 @@ describe('Phase 10: Workflow and skills', () => {
       JSON.stringify({ verificationChecks: [{ name: 'ok', command: process.execPath, args: ['-e', 'process.exit(0)'] }] }),
       'utf8'
     );
+    const homeDir = path.join(tmpDir, 'afh-home');
+    trustRepoConfig(homeDir, tmpDir);
+    const prevHome = process.env.AFH_HOME;
+    process.env.AFH_HOME = homeDir;
     const db = openDatabase(':memory:');
     try {
       runMigrations(db);
@@ -57,6 +62,7 @@ describe('Phase 10: Workflow and skills', () => {
       );
       assert.equal(result.status, 'completed');
     } finally {
+      process.env.AFH_HOME = prevHome;
       db.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

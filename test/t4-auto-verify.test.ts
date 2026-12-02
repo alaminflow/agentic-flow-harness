@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from '../src/cli/args.js';
 import { handleAuto, handleTask, handleVerify } from '../src/cli/commands.js';
-import { loadConfig } from '../src/core/config.js';
+import { loadConfig, trustRepoConfig } from '../src/core/config.js';
 import { TaskEngine } from '../src/core/task-engine.js';
 import { openDatabase } from '../src/db/connection.js';
 import { runMigrations } from '../src/db/migrator.js';
@@ -73,6 +73,7 @@ console.log(JSON.stringify({ conversation_id: 'conv_t4', status: 'SUCCESS', resp
     );
 
     const prevPath = process.env.PATH;
+    const prevHome = process.env.AFH_HOME;
     process.env.PATH = `${binDir}:${prevPath ?? ''}`;
     const db = openDatabase(':memory:');
     let stderrOutput = '';
@@ -107,6 +108,8 @@ console.log(JSON.stringify({ conversation_id: 'conv_t4', status: 'SUCCESS', resp
       );
       execFileSync('git', ['add', '.afh/config.json'], { cwd: repoDir });
       execFileSync('git', ['commit', '-m', 'update check'], { cwd: repoDir });
+      process.env.AFH_HOME = tmpDir;
+      trustRepoConfig(tmpDir, repoDir);
 
       const cfg2 = loadConfig(process.env, repoDir);
       const code = await handleAuto({
@@ -121,6 +124,7 @@ console.log(JSON.stringify({ conversation_id: 'conv_t4', status: 'SUCCESS', resp
       assert.ok(stderrOutput.includes('POST-LAND VERIFICATION FAILED'));
       assert.ok(stderrOutput.includes('afh undo '));
     } finally {
+      process.env.AFH_HOME = prevHome;
       process.stderr.write = origErrWrite;
       process.env.PATH = prevPath;
       db.close();
@@ -151,7 +155,8 @@ console.log(JSON.stringify({ conversation_id: 'conv_t4', status: 'SUCCESS', resp
       const proj = repos.projects.create({ name: 'T4List', rootPath: tmpDir });
       new TaskEngine(db).createTask({ projectId: proj.id, title: 'Real feature', description: 'D', type: 'feature' });
 
-      const cfg = loadConfig(process.env, tmpDir);
+      trustRepoConfig(tmpDir, tmpDir);
+      const cfg = loadConfig({ ...process.env, AFH_HOME: tmpDir }, tmpDir);
       await handleVerify({ db, config: cfg, cwd: tmpDir, args: parseArgs(['verify']), json: false });
 
       stdoutBuf = '';

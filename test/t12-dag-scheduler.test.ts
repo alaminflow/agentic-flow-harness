@@ -7,7 +7,7 @@ import path from 'node:path';
 import type { AgentAdapter, AgentExecutionRequest, AgentExecutionResult, AgentSession, RuntimeCapabilities } from '../src/adapters/types.js';
 import { parseArgs } from '../src/cli/args.js';
 import { handleAuto } from '../src/cli/commands.js';
-import { loadConfig } from '../src/core/config.js';
+import { loadConfig, trustRepoConfig } from '../src/core/config.js';
 import { TaskEngine } from '../src/core/task-engine.js';
 import { openDatabase } from '../src/db/connection.js';
 import { runMigrations } from '../src/db/migrator.js';
@@ -76,6 +76,8 @@ describe('T12: Continuous DAG scheduler', () => {
 
       const adapter = new TimedDagAdapter();
       const cfg = loadConfig(process.env, repoDir);
+      cfg.homeDir = tmpDir;
+      trustRepoConfig(tmpDir, repoDir);
       const code = await handleAuto(
         {
           db,

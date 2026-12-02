@@ -11,6 +11,7 @@ import { createRepositories } from '../src/db/repositories.js';
 import { ProjectRegistry } from '../src/core/project-registry.js';
 import { TaskEngine } from '../src/core/task-engine.js';
 import { Orchestrator } from '../src/core/orchestrator.js';
+import { trustRepoConfig } from '../src/core/config.js';
 import { WorkspaceManager } from '../src/core/workspace-manager.js';
 import { MockAgentAdapter } from '../src/adapters/mock-adapter.js';
 
@@ -43,6 +44,7 @@ describe('Milestone 5: Orchestrator v2 (plan, worktree run, resume, report)', ()
 
       runMigrations(db);
       const { project } = new ProjectRegistry(db).initProject(repoDir, { name: 'Demo' });
+      trustRepoConfig(homeDir, repoDir);
       await execFileAsync('git', ['add', '.gitignore'], { cwd: repoDir });
       await execFileAsync('git', ['commit', '-m', 'chore: ignore .afh'], { cwd: repoDir });
       const taskEngine = new TaskEngine(db);

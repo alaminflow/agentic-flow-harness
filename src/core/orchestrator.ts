@@ -303,7 +303,10 @@ export class Orchestrator {
     existingWorkspaceId?: string,
     initialExternalSessionId?: string
   ): Promise<OrchestrateResult> {
-    const cfg = loadConfig(process.env, project.root_path);
+    const cfg = loadConfig(
+      options.homeDir ? { ...process.env, AFH_HOME: options.homeDir } : process.env,
+      project.root_path
+    );
     const homeDir = options.homeDir ?? cfg.homeDir;
     const verificationProfile =
       options.verificationProfile ?? this.resolveVerificationProfile(project, cfg.verificationChecks, true);
@@ -342,6 +345,11 @@ export class Orchestrator {
     let currentAttempt = startAttempt;
 
     try {
+      if (cfg.untrustedRepoConfig) {
+        throw new Error(
+          `Repo .afh/config.json has untrusted executable settings. Inspect it and run "afh trust" or pass --trust-repo-config.`
+        );
+      }
       if (options.review && effectiveWorkspaceMode === 'in-place' && options.adapter.name !== 'mock') {
         throw new Error('--review requires worktree isolation and cannot be used with --in-place.');
       }
@@ -372,7 +380,7 @@ export class Orchestrator {
           const ws = await wsMgr.createWorktree(project.id, project.root_path, branchName, run.id);
           workspaceId = ws.id;
           workingDir = ws.path;
-          await this.bootstrapWorktree(project.root_path, ws.path, cfg.workspaceSetup, options.onOutput);
+          await this.bootstrapWorktree(project.root_path, ws.path, cfg.workspaceSetup, options.onOutput, cfg.extraEnvKeys);
         } else {
           throw new Error(`Workspace "${workspaceId}" is missing on disk and cannot be recreated.`);
         }
@@ -384,7 +392,7 @@ export class Orchestrator {
         const ws = await wsMgr.createWorktree(project.id, project.root_path, branchName, run.id);
         workspaceId = ws.id;
         workingDir = ws.path;
-        await this.bootstrapWorktree(project.root_path, ws.path, cfg.workspaceSetup, options.onOutput);
+        await this.bootstrapWorktree(project.root_path, ws.path, cfg.workspaceSetup, options.onOutput, cfg.extraEnvKeys);
       }
 
       const context = retrieveContext(workingDir, {
@@ -831,7 +839,8 @@ export class Orchestrator {
     repoPath: string,
     wsPath: string,
     setup?: WorkspaceSetupConfig,
-    onOutput?: (chunk: string) => void
+    onOutput?: (chunk: string) => void,
+    extraEnvKeys: string[] = []
   ): Promise<void> {
     if (!setup) return;
     const resolvedRepo = path.resolve(repoPath);
@@ -866,7 +875,11 @@ export class Orchestrator {
       const display = [command, ...args].join(' ');
       onOutput?.(`[bootstrap] running: ${display}\n`);
       try {
-        await execFileAsync(command, args, { cwd: wsPath, timeout: 300_000 });
+        await execFileAsync(command, args, {
+          cwd: wsPath,
+          timeout: 300_000,
+          env: this.buildSanitizedEnv(undefined, extraEnvKeys),
+        });
       } catch (err: unknown) {
         const execErr = err as { stdout?: string; stderr?: string; message?: string };
         const stderrTail = (execErr.stderr ?? '').trim().slice(-2000);

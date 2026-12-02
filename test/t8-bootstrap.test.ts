@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { MockAgentAdapter } from '../src/adapters/mock-adapter.js';
+import { trustRepoConfig } from '../src/core/config.js';
 import { Orchestrator, tokenizeCommand } from '../src/core/orchestrator.js';
 import { TaskEngine } from '../src/core/task-engine.js';
 import { openDatabase } from '../src/db/connection.js';
@@ -72,6 +73,7 @@ describe('T8: Bootstrap robustness', () => {
       runMigrations(db);
       const repos = createRepositories(db);
       const proj = repos.projects.create({ name: 'T8Fail', rootPath: repoDir });
+      trustRepoConfig(tmpDir, repoDir);
       const task = new TaskEngine(db).createTask({ projectId: proj.id, title: 'Boot fail', description: 'D', type: 'feature' });
 
       const res = await new Orchestrator(db).runTask({

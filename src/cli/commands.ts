@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { AdapterRegistry } from '../adapters/registry.js';
 import type { AgentAdapter } from '../adapters/types.js';
-import type { AfhConfig, WorkspaceMode } from '../core/config.js';
+import { loadConfig, trustRepoConfig, type AfhConfig, type WorkspaceMode } from '../core/config.js';
 import { SpecIntakeEngine } from '../core/intake.js';
 import { MemoryStore, type MemoryEntry } from '../core/memory-store.js';
 import { MetricsCollector } from '../core/metrics.js';
@@ -90,6 +90,9 @@ export async function handleInit(ctx: CliContext): Promise<number> {
   const target = getStringFlag(ctx.args.flags, 'path') ?? ctx.cwd;
   const name = getStringFlag(ctx.args.flags, 'name');
   const res = new ProjectRegistry(ctx.db).initProject(target, { name });
+  if (res.createdConfig) {
+    trustRepoConfig(ctx.config.homeDir, res.project.root_path);
+  }
   if (ctx.json) {
     outJson(res);
   } else {
@@ -100,6 +103,32 @@ export async function handleInit(ctx: CliContext): Promise<number> {
         `  Frameworks: ${res.profile.frameworks.join(', ') || 'none detected'}\n` +
         `  Checks: ${res.profile.suggestedChecks.map((c) => c.name).join(', ') || 'none detected'}\n`
     );
+  }
+  return 0;
+}
+
+export async function handleTrust(ctx: CliContext): Promise<number> {
+  const target = getStringFlag(ctx.args.flags, 'path') ?? ctx.cwd;
+  const canonical = fs.existsSync(target) ? fs.realpathSync(target) : path.resolve(target);
+  const fp = trustRepoConfig(ctx.config.homeDir, canonical);
+  const reloaded = loadConfig(process.env, canonical);
+  if (ctx.json) {
+    outJson({
+      trusted: true,
+      projectRoot: canonical,
+      fingerprint: fp,
+      verificationChecks: reloaded.verificationChecks,
+      workspaceSetup: reloaded.workspaceSetup ?? null,
+      defaultWorkspaceMode: reloaded.defaultWorkspaceMode,
+    });
+  } else {
+    process.stdout.write(`Trusted .afh/config.json for "${canonical}" (fingerprint: ${fp.slice(0, 12)})\n`);
+    if (reloaded.verificationChecks.length > 0) {
+      process.stdout.write(`  Verification checks: ${reloaded.verificationChecks.map((c) => `${c.name}: ${c.command} ${(c.args ?? []).join(' ')}`).join('; ')}\n`);
+    }
+    if (reloaded.workspaceSetup?.commands?.length) {
+      process.stdout.write(`  Workspace setup commands: ${reloaded.workspaceSetup.commands.length}\n`);
+    }
   }
   return 0;
 }
@@ -331,6 +360,10 @@ export async function handleRunOrQuick(ctx: CliContext, isQuick: boolean): Promi
   const workflowName = getStringFlag(ctx.args.flags, 'workflow');
   const workspaceMode = getWorkspaceModeFlag(ctx);
   const review = getBoolFlag(ctx.args.flags, 'review');
+  if (getBoolFlag(ctx.args.flags, 'trust-repo-config')) {
+    const proj = resolveProject(ctx.db, ctx.cwd, getStringFlag(ctx.args.flags, 'project'));
+    trustRepoConfig(ctx.config.homeDir, proj.root_path);
+  }
   if (review && workspaceMode === 'in-place') {
     process.stderr.write('--review requires worktree isolation and cannot be used with --in-place.\n');
     return 2;
@@ -876,6 +909,9 @@ export async function handleNext(ctx: CliContext): Promise<number> {
 
 export async function handleAuto(ctx: CliContext, adapterOverride?: AgentAdapter): Promise<number> {
   const proj = resolveProject(ctx.db, ctx.cwd, getStringFlag(ctx.args.flags, 'project'));
+  if (getBoolFlag(ctx.args.flags, 'trust-repo-config')) {
+    trustRepoConfig(ctx.config.homeDir, proj.root_path);
+  }
   const adapterName = getStringFlag(ctx.args.flags, 'adapter') ?? ctx.config.defaultAdapter;
   const model = getStringFlag(ctx.args.flags, 'model') ?? ctx.config.defaultModel;
   const workspaceMode = getWorkspaceModeFlag(ctx);
