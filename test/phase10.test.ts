@@ -1,5 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { openDatabase } from '../src/db/connection.js';
 import { runMigrations } from '../src/db/migrator.js';
 import { ProjectRegistry } from '../src/core/project-registry.js';
@@ -13,11 +16,18 @@ import {
 
 describe('Phase 10: Workflow and skills', () => {
   it('registers default workflows and skills and executes through Orchestrator', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'afh-p10-'));
+    fs.mkdirSync(path.join(tmpDir, '.afh'), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, '.afh', 'config.json'),
+      JSON.stringify({ verificationChecks: [{ name: 'ok', command: process.execPath, args: ['-e', 'process.exit(0)'] }] }),
+      'utf8'
+    );
     const db = openDatabase(':memory:');
     try {
       runMigrations(db);
       const registry = new ProjectRegistry(db);
-      const proj = registry.registerProject('AFH', process.cwd());
+      const proj = registry.registerProject('AFH', tmpDir);
 
       const taskEngine = new TaskEngine(db);
       const task = taskEngine.createTask({
@@ -48,6 +58,7 @@ describe('Phase 10: Workflow and skills', () => {
       assert.equal(result.status, 'completed');
     } finally {
       db.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });

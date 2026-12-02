@@ -136,6 +136,10 @@ echo '{"conversation_id":"c3","status":"CANCELED","response":""}'
       const engine = new TaskEngine(db);
       const orchestrator = new Orchestrator(db);
 
+      const verificationProfile = {
+        name: 'node-check',
+        checks: [{ name: 'ok', command: process.execPath, args: ['-e', 'process.exit(0)'] }],
+      };
       const tApprove = engine.createTask({ projectId: proj.id, title: 'SO approve', description: 'D', type: 'feature', retryBudget: 0 });
       const resOk = await orchestrator.runTask({
         taskId: tApprove.id,
@@ -144,6 +148,7 @@ echo '{"conversation_id":"c3","status":"CANCELED","response":""}'
         worktreeBaseDir: path.join(tmpDir, 'wt1'),
         homeDir: tmpDir,
         review: true,
+        verificationProfile,
       });
       assert.equal(resOk.status, 'completed');
 
@@ -155,6 +160,7 @@ echo '{"conversation_id":"c3","status":"CANCELED","response":""}'
         worktreeBaseDir: path.join(tmpDir, 'wt2'),
         homeDir: tmpDir,
         review: true,
+        verificationProfile,
       });
       assert.equal(resFail.status, 'failed');
       assert.ok(resFail.summary.includes('missing error check'));

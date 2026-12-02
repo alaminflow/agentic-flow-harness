@@ -80,6 +80,10 @@ describe('T8: Bootstrap robustness', () => {
         workspaceMode: 'worktree',
         worktreeBaseDir: path.join(tmpDir, 'wt'),
         homeDir: tmpDir,
+        verificationProfile: {
+          name: 'node-check',
+          checks: [{ name: 'ok', command: process.execPath, args: ['-e', 'process.exit(0)'] }],
+        },
       });
 
       assert.equal(res.status, 'failed');

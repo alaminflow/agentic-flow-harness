@@ -52,6 +52,12 @@ describe('T12: Continuous DAG scheduler', () => {
     execFileSync('git', ['init'], { cwd: repoDir });
     execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repoDir });
     execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoDir });
+    fs.mkdirSync(path.join(repoDir, '.afh'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repoDir, '.afh', 'config.json'),
+      JSON.stringify({ verificationChecks: [{ name: 'ok', command: process.execPath, args: ['-e', 'process.exit(0)'] }] }),
+      'utf8'
+    );
     fs.writeFileSync(path.join(repoDir, 'a.txt'), 'a\n', 'utf8');
     execFileSync('git', ['add', '.'], { cwd: repoDir });
     execFileSync('git', ['commit', '-m', 'init'], { cwd: repoDir });

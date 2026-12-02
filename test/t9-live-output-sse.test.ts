@@ -41,6 +41,10 @@ describe('T9: Live agent output, SSE reconnect, UI stop fix', () => {
         taskId: task.id,
         adapter: new StreamingMockAdapter(),
         homeDir: tmpDir,
+        verificationProfile: {
+          name: 'node-check',
+          checks: [{ name: 'ok', command: process.execPath, args: ['-e', 'process.exit(0)'] }],
+        },
       });
       assert.equal(res.status, 'completed');
 

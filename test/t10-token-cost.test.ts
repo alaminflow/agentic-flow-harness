@@ -57,9 +57,13 @@ describe('T10: Token and cost tracking', () => {
       const t1 = engine.createTask({ projectId: proj.id, title: 'U1', description: 'D', type: 'feature' });
       const t2 = engine.createTask({ projectId: proj.id, title: 'U2', description: 'D', type: 'feature' });
 
+      const verificationProfile = {
+        name: 'node-check',
+        checks: [{ name: 'ok', command: process.execPath, args: ['-e', 'process.exit(0)'] }],
+      };
       const orchestrator = new Orchestrator(db);
-      const r1 = await orchestrator.runTask({ taskId: t1.id, adapter: new UsageMockAdapter(), homeDir: tmpDir });
-      const r2 = await orchestrator.runTask({ taskId: t2.id, adapter: new UsageMockAdapter(), homeDir: tmpDir });
+      const r1 = await orchestrator.runTask({ taskId: t1.id, adapter: new UsageMockAdapter(), homeDir: tmpDir, verificationProfile });
+      const r2 = await orchestrator.runTask({ taskId: t2.id, adapter: new UsageMockAdapter(), homeDir: tmpDir, verificationProfile });
 
       const row1 = repos.runs.findById(r1.runId);
       assert.equal(row1?.input_tokens, 120);

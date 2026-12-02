@@ -84,6 +84,10 @@ describe('P0 Hardening & Safety', () => {
         workspaceMode: 'worktree',
         review: true,
         homeDir: path.join(tmpRepo, '.afh-home'),
+        verificationProfile: {
+          name: 'node-check',
+          checks: [{ name: 'ok', command: process.execPath, args: ['-e', 'process.exit(0)'] }],
+        },
       });
       assert.equal(res.status, 'failed');
       assert.ok(res.summary.includes('empty diff'));
@@ -100,6 +104,35 @@ describe('P0 Hardening & Safety', () => {
         () => orch.runTask({ taskId: runningTask.id, adapter: new MockAgentAdapter() }),
         /already running/
       );
+    } finally {
+      db.close();
+      fs.rmSync(tmpRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('fails closed on code tasks when no verification checks are resolvable', async () => {
+    const db = openDatabase(':memory:');
+    runMigrations(db);
+    const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'afh-p0-nochecks-'));
+    try {
+      const registry = new ProjectRegistry(db);
+      const proj = registry.registerProject('p0-no-checks', tmpRepo);
+      const engine = new TaskEngine(db);
+      const task = engine.createTask({
+        projectId: proj.id,
+        title: 'Feature without checks',
+        description: 'Must fail closed when no verification checks exist',
+        type: 'feature',
+        retryBudget: 0,
+      });
+
+      const res = await new Orchestrator(db).runTask({
+        taskId: task.id,
+        adapter: new MockAgentAdapter(),
+        homeDir: path.join(tmpRepo, '.afh-home'),
+      });
+      assert.equal(res.status, 'failed');
+      assert.ok(res.summary.includes('No verification checks resolvable'));
     } finally {
       db.close();
       fs.rmSync(tmpRepo, { recursive: true, force: true });

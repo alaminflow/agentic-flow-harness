@@ -71,6 +71,10 @@ describe('Phase 9: Orchestration and autonomous loop', () => {
       const result = await orchestrator.runTask({
         taskId: task.id,
         adapter,
+        verificationProfile: {
+          name: 'node-check',
+          checks: [{ name: 'ok', command: process.execPath, args: ['-e', 'process.exit(0)'] }],
+        },
       });
 
       assert.equal(result.status, 'completed');

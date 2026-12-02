@@ -41,11 +41,16 @@ describe('T1: Crash-safe runs, atomic run lock, heartbeat, doctor --fix', () => 
         retryBudget: 0,
       });
 
+      const verificationProfile = {
+        name: 'node-check',
+        checks: [{ name: 'ok', command: process.execPath, args: ['-e', 'process.exit(0)'] }],
+      };
       const orchestrator = new Orchestrator(db);
       const res1 = await orchestrator.runTask({
         taskId: task.id,
         adapter: new ThrowingAdapter(),
         homeDir: tmpDir,
+        verificationProfile,
       });
       assert.equal(res1.status, 'failed');
       assert.ok(res1.summary.includes('simulated adapter crash'));
@@ -61,6 +66,7 @@ describe('T1: Crash-safe runs, atomic run lock, heartbeat, doctor --fix', () => 
         taskId: task.id,
         adapter: new MockAgentAdapter(),
         homeDir: tmpDir,
+        verificationProfile,
       });
       assert.equal(res2.status, 'completed');
       assert.equal(repos.tasks.findById(task.id)?.status, 'completed');
@@ -84,10 +90,14 @@ describe('T1: Crash-safe runs, atomic run lock, heartbeat, doctor --fix', () => 
         type: 'feature',
       });
 
+      const verificationProfile = {
+        name: 'node-check',
+        checks: [{ name: 'ok', command: process.execPath, args: ['-e', 'process.exit(0)'] }],
+      };
       const orchestrator = new Orchestrator(db);
       const settled = await Promise.allSettled([
-        orchestrator.runTask({ taskId: task.id, adapter: new MockAgentAdapter(), homeDir: tmpDir }),
-        orchestrator.runTask({ taskId: task.id, adapter: new MockAgentAdapter(), homeDir: tmpDir }),
+        orchestrator.runTask({ taskId: task.id, adapter: new MockAgentAdapter(), homeDir: tmpDir, verificationProfile }),
+        orchestrator.runTask({ taskId: task.id, adapter: new MockAgentAdapter(), homeDir: tmpDir, verificationProfile }),
       ]);
 
       const fulfilled = settled.filter((r) => r.status === 'fulfilled');
@@ -140,6 +150,10 @@ describe('T1: Crash-safe runs, atomic run lock, heartbeat, doctor --fix', () => 
         taskId: task.id,
         adapter: new MockAgentAdapter(),
         homeDir: tmpDir,
+        verificationProfile: {
+          name: 'node-check',
+          checks: [{ name: 'ok', command: process.execPath, args: ['-e', 'process.exit(0)'] }],
+        },
       });
       assert.equal(res.status, 'completed');
     } finally {

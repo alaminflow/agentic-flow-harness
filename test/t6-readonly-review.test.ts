@@ -84,6 +84,10 @@ describe('T6: Read-only reviewer', () => {
         worktreeBaseDir: path.join(tmpDir, 'wt'),
         homeDir: tmpDir,
         review: true,
+        verificationProfile: {
+          name: 'node-check',
+          checks: [{ name: 'ok', command: process.execPath, args: ['-e', 'process.exit(0)'] }],
+        },
       });
       assert.equal(res.status, 'completed');
       assert.equal(adapter.requests.length, 2);

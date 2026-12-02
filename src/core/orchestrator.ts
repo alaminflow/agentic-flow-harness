@@ -6,6 +6,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
+const CODE_TASK_TYPES = new Set(['feature', 'bug-fix', 'refactor', 'test']);
 
 export function tokenizeCommand(input: string): string[] {
   const tokens: string[] = [];
@@ -288,7 +289,7 @@ export class Orchestrator {
     const cfg = loadConfig(process.env, project.root_path);
     const homeDir = options.homeDir ?? cfg.homeDir;
     const verificationProfile =
-      options.verificationProfile ?? this.resolveVerificationProfile(project, cfg.verificationChecks);
+      options.verificationProfile ?? this.resolveVerificationProfile(project, cfg.verificationChecks, true);
 
     // Default to 'in-place' for mock adapter unless explicitly requested, so unit tests never mutate live repo
     const effectiveWorkspaceMode: WorkspaceMode =
@@ -323,6 +324,13 @@ export class Orchestrator {
     let currentAttempt = startAttempt;
 
     try {
+      if (
+        CODE_TASK_TYPES.has(task.type) &&
+        (!verificationProfile || verificationProfile.checks.length === 0)
+      ) {
+        throw new Error('No verification checks resolvable — add verificationChecks to .afh/config.json');
+      }
+
       for (let attempt = startAttempt; attempt <= maxAttempts; attempt++) {
         currentAttempt = attempt;
         const run = this.repos.runs.create(task.id, options.adapter.name);
@@ -613,7 +621,6 @@ export class Orchestrator {
         }
       }
 
-      const CODE_TASK_TYPES = new Set(['feature', 'bug-fix', 'refactor', 'test']);
       const changedFiles = workspaceId ? await this.collectChangedList(wsMgr, workspaceId) : [];
       if (
         options.adapter.name !== 'mock' &&

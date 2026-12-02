@@ -432,7 +432,10 @@ export async function handleStop(ctx: CliContext): Promise<number> {
   return 0;
 }
 
-export async function handleVerify(ctx: CliContext): Promise<number> {
+export async function handleVerify(
+  ctx: CliContext,
+  options?: { silent?: boolean }
+): Promise<number> {
   const proj = resolveProject(ctx.db, ctx.cwd, getStringFlag(ctx.args.flags, 'project'));
   const checks =
     ctx.config.verificationChecks.length > 0
@@ -461,8 +464,10 @@ export async function handleVerify(ctx: CliContext): Promise<number> {
   repos.runs.updateStatus(run.id, res.passed ? 'completed' : 'failed', res.passed ? undefined : res.feedback);
   engine.transitionStatus(task.id, res.passed ? 'completed' : 'failed', res.feedback);
 
-  if (ctx.json) outJson(res);
-  else process.stdout.write(`${res.feedback}\n`);
+  if (!options?.silent) {
+    if (ctx.json) outJson(res);
+    else process.stdout.write(`${res.feedback}\n`);
+  }
   return res.passed ? 0 : 1;
 }
 
@@ -977,7 +982,7 @@ export async function handleAuto(ctx: CliContext, adapterOverride?: AgentAdapter
     if (!ctx.json) {
       process.stdout.write(`\nRunning post-land verification on ${proj.root_path}...\n`);
     }
-    const verifyCode = await handleVerify(ctx.json ? { ...ctx, json: false } : ctx);
+    const verifyCode = await handleVerify(ctx, { silent: ctx.json });
     if (verifyCode !== 0) {
       postLandFailed = true;
       const landedRuns = results.filter((r) => r.landed);

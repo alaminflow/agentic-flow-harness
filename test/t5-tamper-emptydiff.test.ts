@@ -77,6 +77,10 @@ describe('T5: Tamper detection & unconditional empty-diff failure', () => {
       const engine = new TaskEngine(db);
       const orchestrator = new Orchestrator(db);
 
+      const verificationProfile = {
+        name: 'node-check',
+        checks: [{ name: 'ok', command: process.execPath, args: ['-e', 'process.exit(0)'] }],
+      };
       // Without --review: fails
       const t1 = engine.createTask({ projectId: proj.id, title: 'Tamper no review', description: 'D', type: 'feature', retryBudget: 0 });
       const res1 = await orchestrator.runTask({
@@ -86,6 +90,7 @@ describe('T5: Tamper detection & unconditional empty-diff failure', () => {
         worktreeBaseDir: path.join(tmpDir, 'wt1'),
         homeDir: tmpDir,
         review: false,
+        verificationProfile,
       });
       assert.equal(res1.status, 'failed');
       assert.ok(res1.summary.includes('verification config modified'));
@@ -99,6 +104,7 @@ describe('T5: Tamper detection & unconditional empty-diff failure', () => {
         worktreeBaseDir: path.join(tmpDir, 'wt2'),
         homeDir: tmpDir,
         review: true,
+        verificationProfile,
       });
       assert.equal(res2.status, 'completed');
       assert.equal(repos.runs.findById(res2.runId)?.requires_force_land, 1);
@@ -145,6 +151,10 @@ describe('T5: Tamper detection & unconditional empty-diff failure', () => {
         worktreeBaseDir: path.join(tmpDir, 'wt'),
         homeDir: tmpDir,
         review: false,
+        verificationProfile: {
+          name: 'node-check',
+          checks: [{ name: 'ok', command: process.execPath, args: ['-e', 'process.exit(0)'] }],
+        },
       });
       assert.equal(res.status, 'failed');
       assert.equal(adapter.calls, 2);

@@ -82,6 +82,10 @@ describe('T3: Scope environment keys per adapter & sanitize review session', () 
       const engine = new TaskEngine(db);
       const orchestrator = new Orchestrator(db);
 
+      const verificationProfile = {
+        name: 'node-check',
+        checks: [{ name: 'ok', command: process.execPath, args: ['-e', 'process.exit(0)'] }],
+      };
       // agy adapter: no provider keys
       const agyTask = engine.createTask({ projectId: proj.id, title: 'Agy env', description: 'D', type: 'feature' });
       const agyAdapter = new EnvCapturingAdapter('agy');
@@ -92,6 +96,7 @@ describe('T3: Scope environment keys per adapter & sanitize review session', () 
         worktreeBaseDir: path.join(tmpDir, 'wt1'),
         homeDir: tmpDir,
         review: true,
+        verificationProfile,
       });
       assert.equal(agyAdapter.requests.length, 2); // main + review
       for (const req of agyAdapter.requests) {
@@ -111,6 +116,7 @@ describe('T3: Scope environment keys per adapter & sanitize review session', () 
         adapter: claudeAdapter,
         workspaceMode: 'in-place',
         homeDir: tmpDir,
+        verificationProfile,
       });
       assert.equal(claudeAdapter.requests.length, 1);
       assert.equal(claudeAdapter.requests[0]?.env?.ANTHROPIC_API_KEY, 'sk-ant-test');

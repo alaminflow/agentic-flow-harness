@@ -111,10 +111,15 @@ describe('Milestone 5: Orchestrator v2 (plan, worktree run, resume, report)', ()
         retryBudget: 0,
       });
 
+      const verificationProfile = {
+        name: 'node-check',
+        checks: [{ name: 'ok', command: process.execPath, args: ['-e', 'process.exit(0)'] }],
+      };
       const orchestrator = new Orchestrator(db);
       const failRes = await orchestrator.runTask({
         taskId: task.id,
         homeDir,
+        verificationProfile,
         adapter: new MockAgentAdapter(async () => ({ output: '', errorOutput: 'network glitch', exitCode: 1 })),
       });
       assert.equal(failRes.status, 'failed');
@@ -125,7 +130,7 @@ describe('Milestone 5: Orchestrator v2 (plan, worktree run, resume, report)', ()
           assert.ok(req.prompt.includes('network glitch'));
           return { output: 'recovered!', exitCode: 0 };
         }),
-        { homeDir }
+        { homeDir, verificationProfile }
       );
       assert.equal(resumeRes.status, 'completed');
     } finally {
