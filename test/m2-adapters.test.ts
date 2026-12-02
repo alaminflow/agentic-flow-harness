@@ -10,6 +10,7 @@ import { AdapterRegistry } from '../src/adapters/registry.js';
 import { OpenCodeAdapter } from '../src/adapters/opencode-adapter.js';
 import { ClaudeCodeAdapter } from '../src/adapters/claude-adapter.js';
 import { AntigravityAdapter } from '../src/adapters/antigravity-adapter.js';
+import { buildSandboxArgs } from '../src/adapters/process-runner.js';
 
 describe('Milestone 2: Runtime Adapters & Session Persistence', () => {
   it('builds correct CLI arguments for OpenCode, Claude, and Antigravity', () => {
@@ -32,8 +33,16 @@ describe('Milestone 2: Runtime Adapters & Session Persistence', () => {
     );
     assert.deepEqual(
       agy.buildArgs({ sessionId: 's4', prompt: 'fix bug', workingDirectory: '/tmp', isolatedWorkspace: true }),
+      ['-p', 'fix bug', '--output-format', 'json', '--mode', 'accept-edits']
+    );
+    assert.deepEqual(
+      agy.buildArgs({ sessionId: 's5', prompt: 'fix bug', workingDirectory: '/tmp', isolatedWorkspace: true, allowSkipPermissions: true }),
       ['-p', 'fix bug', '--output-format', 'json', '--dangerously-skip-permissions']
     );
+    const sbArgs = buildSandboxArgs('agy', ['-p', 'hi'], '/tmp/wt');
+    assert.ok(sbArgs.includes('--ro-bind'));
+    assert.ok(sbArgs.includes('--bind'));
+    assert.ok(sbArgs.includes('/tmp/wt'));
   });
 
   it('parses JSON output and external session IDs using executable shim scripts', async () => {

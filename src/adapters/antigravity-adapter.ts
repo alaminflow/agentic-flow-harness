@@ -141,7 +141,7 @@ export class AntigravityAdapter implements AgentAdapter {
     const args = ['-p', request.prompt, '--output-format', 'json'];
     if (request.readOnly) {
       args.push('--mode', 'plan');
-    } else if (request.isolatedWorkspace) {
+    } else if (request.isolatedWorkspace && request.allowSkipPermissions) {
       args.push('--dangerously-skip-permissions');
     } else {
       args.push('--mode', 'accept-edits');
@@ -172,6 +172,7 @@ export class AntigravityAdapter implements AgentAdapter {
       onOutput: request.onOutput,
       onSpawn: request.onSpawn,
       env: request.env,
+      sandbox: request.sandbox,
       activeProcesses: this.activeProcesses,
     });
 

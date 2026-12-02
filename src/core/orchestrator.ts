@@ -506,6 +506,8 @@ export class Orchestrator {
           model: options.model ?? cfg.modelRouting?.[task.type] ?? cfg.defaultModel,
           externalSessionId,
           isolatedWorkspace: Boolean(workspaceId),
+          allowSkipPermissions: cfg.agentPermissions === 'skip',
+          sandbox: cfg.sandbox,
           timeoutMs: options.timeoutMs ?? cfg.defaultTimeoutMs,
           signal: options.signal,
           onOutput: wrappedOnOutput,

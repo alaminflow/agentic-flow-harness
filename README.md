@@ -242,14 +242,14 @@ Loaded skills are automatically injected into the agent prompt by `Orchestrator`
 
 ## Security & Safety Model
 
-- **Workspace boundaries:** `fs.read_file` rejects `../` traversal outside the workspace; `workspaceSetup.copyFiles` rejects traversal and sibling-prefix paths.
-- **Hard-denied commands:** `rm`, `mkfs`, `dd`, `shutdown`, `reboot`, `halt`, and `poweroff` are always denied by `PolicyEngine`, even if added to `autoAllowCommands`.
-- **Approval gating:** Write and exec tool calls require explicit approval unless allowlisted.
-- **Tamper detection & empty-diff guard:** Code tasks (`feature`, `bug-fix`, `refactor`, `test`) fail on empty diffs, and modifications to verification configs (`package.json` scripts, test configs, deleted tests) fail without `--review` or require `--force` on `afh land`.
-- **Read-only review gate:** `--review` runs a fresh-context review in read-only mode (`claude --permission-mode plan`, `agy --mode default`) with structured JSON schema evaluation when supported.
-- **Atomic landing & undo:** `afh land` uses `git cherry-pick -x` with automatic `--abort` on conflict (no partial working-tree pollution) and records `land_commit_sha` for `afh undo <runId>`.
-- **Environment scoping:** Agent subprocesses receive a minimal allowlisted environment; provider API keys are scoped per adapter (`agy` receives none, `claude` receives `ANTHROPIC_API_KEY`, `opencode` receives configured provider keys, plus optional `extraEnvKeys`).
-- **Secret redaction & land scan:** Unified secret patterns (`src/core/secrets.ts`) mask credentials in logs/reports and block accidental secret commits on `afh land`.
+- **Repo config trust boundary:** Repository `.afh/config.json` files cannot execute `verificationChecks`, `workspaceSetup.commands`, or force `in-place` mode until explicitly approved via `afh trust` (or `--trust-repo-config`), which pins a SHA-256 fingerprint of executable fields. `extraEnvKeys` is global-only.
+- **Worktree & filesystem boundaries:** Code runs execute in isolated git worktrees under `~/.afh/worktrees` by default. `workspaceSetup.copyFiles` rejects `../` traversal and sibling-prefix paths; `.afh/skills` rejects symlinks. Optional Linux `bwrap` sandboxing (`sandbox: true` or `AFH_SANDBOX=1`) mounts the host read-only and restricts writes to the active worktree.
+- **External agent permissions (no in-process tool mediation):** AFH launches external CLI agents (`agy`, `claude`, `opencode`) as subprocesses; it does not mediate individual tool calls inside those third-party binaries. By default `agy` runs with `--mode accept-edits` (not `--dangerously-skip-permissions` unless `agentPermissions: "skip"` is configured globally).
+- **Tamper detection & empty-diff guard:** Non-exempt tasks fail on empty diffs, and modifications/deletions to existing test files or verification/runner configs fail without `--review` or require `--allow-tampered` on `afh land`.
+- **Read-only review gate:** `--review` runs a fresh-context review (`claude --permission-mode plan`, `agy --mode plan`) and fails closed if the worktree diff or status changes during review.
+- **Land gate, atomic landing & undo:** `afh land` requires a completed run with passing verification (unless `--allow-unverified` is passed), uses split override flags (`--allow-dirty`, `--allow-tampered`, `--allow-secrets`, `--allow-unverified`), cherry-picks atomically with rollback on conflict, and records `land_commit_sha` for `afh undo <runId>`.
+- **Environment scoping:** Agent and bootstrap subprocesses receive a minimal allowlisted environment; provider API keys are scoped per adapter.
+- **Secret redaction & land scan:** Unified secret patterns (`src/core/secrets.ts`) mask credentials in live output, `run.output` events, `runs.error_message`, verification evidence, logs, and reports, and block secret leaks (including binary files) on `afh land`.
 - **Local-only UI:** `afh ui` binds strictly to `127.0.0.1`, validates local `Host`/`Origin` headers, and requires `application/json` on mutating requests.
 
 ---

@@ -21,6 +21,8 @@ export interface AgentExecutionRequest {
   model?: string;
   externalSessionId?: string;
   isolatedWorkspace?: boolean;
+  allowSkipPermissions?: boolean;
+  sandbox?: boolean;
   readOnly?: boolean;
   jsonSchema?: object;
   timeoutMs?: number;

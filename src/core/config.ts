@@ -34,6 +34,8 @@ export interface GlobalConfigFile extends ProjectConfigFile {
   logLevel?: LogLevel;
   logJson?: boolean;
   uiPort?: number;
+  agentPermissions?: 'accept-edits' | 'skip';
+  sandbox?: boolean;
 }
 
 export interface AfhConfig {
@@ -53,6 +55,8 @@ export interface AfhConfig {
   modelRouting?: Record<string, string>;
   extraEnvKeys: string[];
   worktreeBaseDir: string;
+  agentPermissions: 'accept-edits' | 'skip';
+  sandbox: boolean;
   uiPort: number;
   untrustedRepoConfig?: boolean;
 }
@@ -260,6 +264,13 @@ export function loadConfig(
     globalCfg.worktreeBaseDir ||
     path.join(homeDir, 'worktrees');
 
+  const agentPermissions: 'accept-edits' | 'skip' =
+    env.AFH_AGENT_PERMISSIONS === 'skip' || globalCfg.agentPermissions === 'skip'
+      ? 'skip'
+      : 'accept-edits';
+  const sandbox =
+    env.AFH_SANDBOX === '1' || env.AFH_SANDBOX === 'true' || Boolean(globalCfg.sandbox);
+
   const uiPort = Number(env.AFH_UI_PORT || globalCfg.uiPort || 4310);
 
   return {
@@ -279,6 +290,8 @@ export function loadConfig(
     ...(Object.keys(modelRouting).length > 0 ? { modelRouting } : {}),
     extraEnvKeys,
     worktreeBaseDir,
+    agentPermissions,
+    sandbox,
     uiPort,
     ...(untrustedRepoConfig ? { untrustedRepoConfig: true } : {}),
   };

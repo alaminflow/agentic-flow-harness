@@ -1,4 +1,5 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import os from 'node:os';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -30,7 +31,24 @@ export interface SpawnCliOptions {
   onOutput?: (chunk: string) => void;
   onSpawn?: (pid: number) => void;
   env?: NodeJS.ProcessEnv;
+  sandbox?: boolean;
   activeProcesses: Map<string, ChildProcess>;
+}
+
+export function buildSandboxArgs(binaryPath: string, args: string[], cwd: string): string[] {
+  return [
+    '--ro-bind', '/', '/',
+    '--dev', '/dev',
+    '--proc', '/proc',
+    '--tmpfs', '/tmp',
+    '--tmpfs', os.homedir(),
+    '--bind', cwd, cwd,
+    '--chdir', cwd,
+    '--die-with-parent',
+    '--',
+    binaryPath,
+    ...args,
+  ];
 }
 
 export interface SpawnCliOutput {
@@ -71,6 +89,18 @@ function killGroup(child: ChildProcess, signal: NodeJS.Signals): void {
 /** Spawns a non-interactive CLI runtime with bounded timeout, streaming output, and AbortSignal cancellation. */
 export function spawnCliProcess(opts: SpawnCliOptions): Promise<SpawnCliOutput> {
   const start = Date.now();
+  if (opts.sandbox && process.platform !== 'linux') {
+    return Promise.resolve({
+      exitCode: 1,
+      stdout: '',
+      stderr: 'bwrap sandbox is only supported on Linux.',
+      durationMs: 0,
+      cancelled: false,
+      timedOut: false,
+    });
+  }
+  const command = opts.sandbox ? 'bwrap' : opts.binaryPath;
+  const commandArgs = opts.sandbox ? buildSandboxArgs(opts.binaryPath, opts.args, opts.cwd) : opts.args;
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
@@ -79,7 +109,7 @@ export function spawnCliProcess(opts: SpawnCliOptions): Promise<SpawnCliOutput> 
     let settled = false;
     let killTimer: ReturnType<typeof setTimeout> | undefined;
 
-    const child = spawn(opts.binaryPath, opts.args, {
+    const child = spawn(command, commandArgs, {
       cwd: opts.cwd,
       env: opts.env ?? process.env,
       detached: process.platform !== 'win32',
