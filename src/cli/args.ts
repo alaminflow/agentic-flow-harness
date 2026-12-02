@@ -15,7 +15,10 @@ const BOOLEAN_FLAGS = new Set([
   'review',
   'trust-repo-config',
   'include-project',
+  'all',
+  'fix',
   'dry-run',
+  'replace',
   'local',
   'land',
   'commit',
@@ -24,6 +27,34 @@ const BOOLEAN_FLAGS = new Set([
   'version',
   'v',
 ]);
+
+const STRING_FLAGS = new Set([
+  'project',
+  'adapter',
+  'model',
+  'workflow',
+  'title',
+  'description',
+  'type',
+  'criteria',
+  'priority',
+  'retry',
+  'depend',
+  'status',
+  'limit',
+  'parallel',
+  'path',
+  'name',
+  'target',
+  'port',
+  'worktree-dir',
+  'max-tasks',
+  'reason',
+]);
+
+export function findUnknownFlags(flags: Record<string, string | boolean>): string[] {
+  return Object.keys(flags).filter((k) => !BOOLEAN_FLAGS.has(k) && !STRING_FLAGS.has(k));
+}
 
 /** Parses CLI arguments into positional tokens and --flag values. */
 export function parseArgs(argv: string[]): ParsedArgs {

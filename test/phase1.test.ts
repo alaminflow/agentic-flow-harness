@@ -68,4 +68,25 @@ describe('Phase 1: Core Foundation', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('rejects unknown CLI flags with exit 2 and handles invalid DB path gracefully (G2, G3)', async () => {
+    assert.equal(await runCli(['intake', 'spec.md', '--dryrun']), 2);
+    assert.equal(await runCli(['task', 'list', '--jsno']), 2);
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'afh-p1-baddb-'));
+    const cliPath = path.resolve(process.cwd(), 'dist/src/cli/index.js');
+    try {
+      let exitCode = 0;
+      try {
+        await execFileAsync(process.execPath, [cliPath, 'doctor'], {
+          env: { ...process.env, AFH_HOME: tmpDir, AFH_DB_PATH: tmpDir },
+        });
+      } catch (err) {
+        exitCode = (err as { code?: number }).code ?? 1;
+      }
+      assert.equal(exitCode, 1);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

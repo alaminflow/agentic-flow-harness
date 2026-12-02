@@ -8,7 +8,7 @@ import { Logger } from '../core/logger.js';
 import { reconcileDoctor } from '../core/orchestrator.js';
 import { openDatabase } from '../db/connection.js';
 import { runMigrations } from '../db/migrator.js';
-import { getBoolFlag, parseArgs } from './args.js';
+import { findUnknownFlags, getBoolFlag, parseArgs } from './args.js';
 import {
   handleApprove,
   handleAuto,
@@ -98,8 +98,15 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<nu
     return 0;
   }
 
+  const unknownFlags = findUnknownFlags(args.flags);
+  if (unknownFlags.length > 0) {
+    process.stderr.write(`Unknown flag(s): ${unknownFlags.map((f) => `--${f}`).join(', ')}\n`);
+    return 2;
+  }
+
   const cwd = process.cwd();
   let config;
+
   try {
     config = loadConfig(process.env, cwd);
   } catch (err) {
@@ -107,14 +114,33 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<nu
       process.stderr.write(`Configuration error: ${err.message}\n`);
       return 2;
     }
-    throw err;
+    process.stderr.write(`Configuration error: ${err instanceof Error ? err.message : String(err)}\n`);
+    return 2;
+  }
+
+  let db: ReturnType<typeof openDatabase>;
+  let applied: number[] = [];
+
+  try {
+    db = openDatabase(config.dbPath);
+    applied = runMigrations(db);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (command === 'doctor') {
+      if (json) {
+        process.stdout.write(JSON.stringify({ ok: false, dbPath: config.dbPath, error: msg }, null, 2) + '\n');
+      } else {
+        process.stderr.write(`AFH Doctor Report\n  DB (${config.dbPath}): FAIL (${msg})\n`);
+      }
+      return 1;
+    }
+    process.stderr.write(`Database error (${config.dbPath}): ${msg}\n`);
+    return 1;
   }
 
   const logger = new Logger({ level: config.logLevel, json: config.logJson });
-  const db = openDatabase(config.dbPath);
 
   try {
-    const applied = runMigrations(db);
 
     if (command === 'audit') {
       const cwd = process.cwd();
@@ -280,6 +306,9 @@ const isDirectRun =
   import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href;
 
 if (isDirectRun) {
+  process.stdout.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EPIPE') process.exit(0);
+  });
   runCli().then((code) => {
     process.exitCode = code;
   });

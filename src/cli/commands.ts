@@ -921,9 +921,17 @@ export async function handleAuto(ctx: CliContext, adapterOverride?: AgentAdapter
   const autoLand = getBoolFlag(ctx.args.flags, 'land');
   const autoCommit = autoLand || getBoolFlag(ctx.args.flags, 'commit');
   const limitRaw = getStringFlag(ctx.args.flags, 'limit');
-  const limit = limitRaw ? Math.max(1, Number(limitRaw)) : 50;
+  const limit = limitRaw !== undefined ? Number(limitRaw) : 50;
+  if (!Number.isInteger(limit) || limit < 1) {
+    process.stderr.write(`Invalid --limit value "${limitRaw}". Expected a positive integer.\n`);
+    return 2;
+  }
   const parallelRaw = getStringFlag(ctx.args.flags, 'parallel');
-  const parallel = parallelRaw ? Math.max(1, Number(parallelRaw)) : 1;
+  const parallel = parallelRaw !== undefined ? Number(parallelRaw) : 1;
+  if (!Number.isInteger(parallel) || parallel < 1) {
+    process.stderr.write(`Invalid --parallel value "${parallelRaw}". Expected a positive integer.\n`);
+    return 2;
+  }
   const effectiveMode = workspaceMode ?? ctx.config.defaultWorkspaceMode;
   if (parallel > 1 && effectiveMode === 'in-place') {
     process.stderr.write(
