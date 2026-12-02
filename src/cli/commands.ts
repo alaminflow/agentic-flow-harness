@@ -897,10 +897,12 @@ export async function handleMcp(ctx: CliContext): Promise<number> {
 
 export async function handleNext(ctx: CliContext): Promise<number> {
   const proj = resolveProject(ctx.db, ctx.cwd, getStringFlag(ctx.args.flags, 'project'));
-  const next = new TaskEngine(ctx.db).getNextReadyTask(proj.id);
+  const engine = new TaskEngine(ctx.db);
+  const next = engine.getNextReadyTask(proj.id);
   if (!next) {
+    const blockedCount = engine.listTasks(proj.id, 'blocked').length;
     if (ctx.json) outJson(null);
-    else process.stdout.write('No ready tasks in queue.\n');
+    else process.stdout.write(blockedCount > 0 ? `No ready tasks in queue (${blockedCount} blocked by failed/cancelled dependencies).\n` : 'No ready tasks in queue.\n');
     return 0;
   }
   if (ctx.json) outJson(next);
@@ -1020,7 +1022,22 @@ export async function handleAuto(ctx: CliContext, adapterOverride?: AgentAdapter
             stopReason = `task_failed:${next.id.slice(0, 8)}`;
           }
         }));
-      })().finally(() => {
+      })()
+        .catch((err) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          results.push({
+            taskId: next.id,
+            title: next.title,
+            runId: '',
+            status: 'failed',
+          });
+          if (!stopped) {
+            stopped = true;
+            stopReason = `task_failed:${next.id.slice(0, 8)}`;
+          }
+          process.stderr.write(`Task crashed (${next.id.slice(0, 8)}): ${msg}\n`);
+        })
+        .finally(() => {
         inFlight.delete(next.id);
         if (!stopped && startedCount < limit) {
           fillSlots();
@@ -1038,6 +1055,8 @@ export async function handleAuto(ctx: CliContext, adapterOverride?: AgentAdapter
     }
     if (!stopped && startedCount >= limit && taskEngine.getNextReadyTask(proj.id)) {
       stopReason = 'limit_reached';
+    } else if (stopReason === 'queue_empty' && taskEngine.listTasks(proj.id, 'blocked').length > 0) {
+      stopReason = 'blocked';
     }
   } finally {
     process.off('SIGINT', onSignal);
@@ -1075,5 +1094,5 @@ export async function handleAuto(ctx: CliContext, adapterOverride?: AgentAdapter
     process.stdout.write(`\nAuto queue finished (${results.length} task(s), reason: ${stopReason}).\n`);
   }
 
-  return stopReason.startsWith('task_failed:') || postLandFailed ? 1 : 0;
+  return stopReason === 'blocked' || stopReason.startsWith('task_failed:') || postLandFailed ? 1 : 0;
 }

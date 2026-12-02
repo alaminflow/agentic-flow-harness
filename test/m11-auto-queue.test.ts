@@ -119,4 +119,34 @@ console.log(JSON.stringify({ conversation_id: 'conv_m11', status: 'SUCCESS', res
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('propagates blocked status to dependents on failure and unblocks on completion (F4)', () => {
+    const db = openDatabase(':memory:');
+    try {
+      runMigrations(db);
+      const proj = new ProjectRegistry(db).registerProject('QBlocked', process.cwd());
+      const engine = new TaskEngine(db);
+
+      const a = engine.createTask({ projectId: proj.id, title: 'Task A', description: 'D', type: 'feature' });
+      const b = engine.createTask({ projectId: proj.id, title: 'Task B', description: 'D', type: 'feature' });
+      const c = engine.createTask({ projectId: proj.id, title: 'Task C', description: 'D', type: 'feature' });
+      engine.addDependency(b.id, a.id);
+      engine.addDependency(c.id, b.id);
+
+      engine.transitionStatus(a.id, 'running');
+      engine.transitionStatus(a.id, 'failed', 'boom');
+
+      assert.equal(engine.getTask(b.id)?.status, 'blocked');
+      assert.equal(engine.getTask(c.id)?.status, 'blocked');
+      assert.equal(engine.getNextReadyTask(proj.id), undefined);
+
+      engine.transitionStatus(a.id, 'running');
+      engine.transitionStatus(a.id, 'completed');
+      assert.equal(engine.getTask(b.id)?.status, 'pending');
+      assert.equal(engine.getTask(c.id)?.status, 'pending');
+      assert.equal(engine.getNextReadyTask(proj.id)?.id, b.id);
+    } finally {
+      db.close();
+    }
+  });
 });

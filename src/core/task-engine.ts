@@ -124,8 +124,84 @@ export class TaskEngine {
         { from: task.status, to: nextStatus, ...(reason ? { reason } : {}) },
         { taskId }
       );
+
+      if (nextStatus === 'failed' || nextStatus === 'cancelled') {
+        this.propagateBlockedToDependents(taskId, nextStatus);
+      } else if (nextStatus === 'completed') {
+        this.unblockReadyDependents(taskId);
+      }
+
       return updated;
     });
+  }
+
+  private propagateBlockedToDependents(rootTaskId: string, causeStatus: 'failed' | 'cancelled'): void {
+    const queue = [rootTaskId];
+    const visited = new Set<string>(queue);
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      const deps = this.db
+        .prepare(
+          `SELECT t.id, t.status FROM tasks t
+           INNER JOIN task_dependencies d ON d.task_id = t.id
+           WHERE d.depends_on_task_id = ?`
+        )
+        .all(cur) as Array<{ id: string; status: TaskStatus }>;
+      for (const dep of deps) {
+        if (dep.status === 'pending' || dep.status === 'planned') {
+          this.repos.tasks.updateStatus(dep.id, 'blocked');
+          this.repos.events.append(
+            'task.status_changed',
+            { from: dep.status, to: 'blocked', reason: `Blocked by ${causeStatus} dependency ${cur.slice(0, 8)}` },
+            { taskId: dep.id }
+          );
+        }
+        if (!visited.has(dep.id)) {
+          visited.add(dep.id);
+          queue.push(dep.id);
+        }
+      }
+    }
+  }
+
+  private unblockReadyDependents(completedTaskId: string): void {
+    const queue = [completedTaskId];
+    const visited = new Set<string>(queue);
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      const deps = this.db
+        .prepare(
+          `SELECT t.id, t.status FROM tasks t
+           INNER JOIN task_dependencies d ON d.task_id = t.id
+           WHERE d.depends_on_task_id = ?`
+        )
+        .all(cur) as Array<{ id: string; status: TaskStatus }>;
+      for (const dep of deps) {
+        if (dep.status === 'blocked') {
+          const badCount = (
+            this.db
+              .prepare(
+                `SELECT COUNT(*) AS cnt FROM task_dependencies d
+                 INNER JOIN tasks p ON p.id = d.depends_on_task_id
+                 WHERE d.task_id = ? AND p.status IN ('failed', 'cancelled', 'blocked')`
+              )
+              .get(dep.id) as { cnt: number }
+          ).cnt;
+          if (badCount === 0) {
+            this.repos.tasks.updateStatus(dep.id, 'pending');
+            this.repos.events.append(
+              'task.status_changed',
+              { from: 'blocked', to: 'pending', reason: `Unblocked after ${cur.slice(0, 8)} completed` },
+              { taskId: dep.id }
+            );
+            if (!visited.has(dep.id)) {
+              visited.add(dep.id);
+              queue.push(dep.id);
+            }
+          }
+        }
+      }
+    }
   }
 
   cancelTask(taskId: string, reason?: string): TaskRecord {
