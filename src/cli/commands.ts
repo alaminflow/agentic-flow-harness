@@ -321,6 +321,13 @@ export async function handleIntake(ctx: CliContext): Promise<number> {
   const adapterName = getStringFlag(ctx.args.flags, 'adapter') ?? ctx.config.defaultAdapter;
   const model = getStringFlag(ctx.args.flags, 'model') ?? ctx.config.defaultModel;
   const dryRun = getBoolFlag(ctx.args.flags, 'dry-run');
+  const replace = getBoolFlag(ctx.args.flags, 'replace');
+  const maxTasksRaw = getStringFlag(ctx.args.flags, 'max-tasks');
+  const maxTasks = maxTasksRaw !== undefined ? Number(maxTasksRaw) : 50;
+  if (!Number.isInteger(maxTasks) || maxTasks < 1) {
+    process.stderr.write(`Invalid --max-tasks value "${maxTasksRaw}". Expected a positive integer.\n`);
+    return 2;
+  }
   const adapter = new AdapterRegistry().get(adapterName);
 
   const res = await new SpecIntakeEngine(ctx.db).intakeFromSpec({
@@ -329,6 +336,8 @@ export async function handleIntake(ctx: CliContext): Promise<number> {
     adapter,
     model,
     dryRun,
+    replace,
+    maxTasks,
   });
 
   if (ctx.json) {

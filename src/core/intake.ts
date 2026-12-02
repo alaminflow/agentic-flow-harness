@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import type { AgentAdapter } from '../adapters/types.js';
@@ -177,6 +178,8 @@ export class SpecIntakeEngine {
     adapter: AgentAdapter;
     model?: string;
     dryRun?: boolean;
+    replace?: boolean;
+    maxTasks?: number;
     timeoutMs?: number;
   }): Promise<IntakeResult> {
     if (!fs.existsSync(options.specPath)) {
@@ -190,6 +193,25 @@ export class SpecIntakeEngine {
     const project = this.repos.projects.findById(options.projectId);
     if (!project) {
       throw new IntakeError(`Project "${options.projectId}" not found.`);
+    }
+
+    const specHash = crypto.createHash('sha256').update(specContent).digest('hex');
+    const maxTasks = options.maxTasks ?? 50;
+    if (!options.dryRun && !options.replace) {
+      const prior = this.db
+        .prepare(
+          `SELECT id FROM events
+           WHERE event_type = 'intake.completed'
+             AND json_extract(payload_json, '$.projectId') = ?
+             AND json_extract(payload_json, '$.specHash') = ?
+           LIMIT 1`
+        )
+        .get(project.id, specHash);
+      if (prior) {
+        throw new IntakeError(
+          `Spec "${options.specPath}" has already been ingested into project "${project.name}" (pass --replace to re-ingest).`
+        );
+      }
     }
 
     const boundedSpec =
@@ -228,11 +250,16 @@ export class SpecIntakeEngine {
 
     if (!execRes.success) {
       throw new IntakeError(
-        `Agent failed during intake: ${execRes.errorOutput || execRes.output || 'unknown error'}`
+        `Agent failed during intake (exit ${execRes.exitCode}): ${execRes.errorOutput || execRes.output || 'unknown error'}`
       );
     }
 
     const items = parseIntakeJson(execRes.output);
+    if (items.length > maxTasks) {
+      throw new IntakeError(
+        `Intake produced ${items.length} tasks, exceeding maxTasks limit (${maxTasks}).`
+      );
+    }
     if (options.dryRun) {
       return {
         projectId: project.id,
@@ -267,6 +294,13 @@ export class SpecIntakeEngine {
           this.taskEngine.addDependency(taskId, depId);
         }
       }
+
+      this.repos.events.append('intake.completed', {
+        projectId: project.id,
+        specPath: options.specPath,
+        specHash,
+        taskCount: created.length,
+      });
 
       return created;
     });

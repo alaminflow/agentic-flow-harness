@@ -140,6 +140,14 @@ console.log(JSON.stringify({
       const liveOut = JSON.parse((await run(['intake', 'SPEC.md', '--json'])).stdout);
       assert.equal(liveOut.createdTasks.length, 1);
       assert.equal(liveOut.createdTasks[0].title, 'Init DB');
+
+      // G5: Duplicate intake of same spec is rejected unless --replace is passed
+      await assert.rejects(() => run(['intake', 'SPEC.md', '--json']));
+      const replacedOut = JSON.parse((await run(['intake', 'SPEC.md', '--replace', '--json'])).stdout);
+      assert.equal(replacedOut.createdTasks.length, 1);
+
+      // G5: Exceeding --max-tasks is rejected
+      await assert.rejects(() => run(['intake', 'SPEC.md', '--replace', '--max-tasks', '0', '--json']));
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
