@@ -164,4 +164,75 @@ describe('T5: Tamper detection & unconditional empty-diff failure', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('flags modified existing test files as tamper while allowing newly added test files', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'afh-t5-modtest-'));
+    const repoDir = path.join(tmpDir, 'repo');
+    fs.mkdirSync(path.join(repoDir, 'test'), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, 'test', 'existing.test.js'), 'assert(true);\n', 'utf8');
+    setupRepo(repoDir);
+
+    const db = openDatabase(':memory:');
+    try {
+      runMigrations(db);
+      const repos = createRepositories(db);
+      const proj = repos.projects.create({ name: 'T5ModTest', rootPath: repoDir });
+      const engine = new TaskEngine(db);
+      const orchestrator = new Orchestrator(db);
+      const verificationProfile = {
+        name: 'node-check',
+        checks: [{ name: 'ok', command: process.execPath, args: ['-e', 'process.exit(0)'] }],
+      };
+
+      // 1. Modifying an existing test file without --review -> fails as tamper
+      const tMod = engine.createTask({ projectId: proj.id, title: 'Weaken test', description: 'D', type: 'feature', retryBudget: 0 });
+      const modAdapter: AgentAdapter = {
+        name: 'agy',
+        async detectRuntime() { return { name: 'agy', available: true, supportsStreaming: true, supportsCancellation: true }; },
+        async startSession(wd) { return { id: 's-mod', runtimeName: 'agy', workingDirectory: wd, startedAt: new Date().toISOString() }; },
+        async executeTask(req) {
+          fs.writeFileSync(path.join(req.workingDirectory, 'test', 'existing.test.js'), '// weakened\n', 'utf8');
+          return { sessionId: req.sessionId, success: true, exitCode: 0, output: 'ok', errorOutput: '', durationMs: 1, cancelled: false };
+        },
+        async cancelSession() { return false; },
+      };
+      const resMod = await orchestrator.runTask({
+        taskId: tMod.id,
+        adapter: modAdapter,
+        workspaceMode: 'worktree',
+        worktreeBaseDir: path.join(tmpDir, 'wt1'),
+        homeDir: tmpDir,
+        review: false,
+        verificationProfile,
+      });
+      assert.equal(resMod.status, 'failed');
+      assert.ok(resMod.summary.includes('verification config modified'));
+
+      // 2. Adding a brand-new test file does NOT trigger tamper
+      const tAdd = engine.createTask({ projectId: proj.id, title: 'Add test', description: 'D', type: 'feature', retryBudget: 0 });
+      const addAdapter: AgentAdapter = {
+        name: 'agy',
+        async detectRuntime() { return { name: 'agy', available: true, supportsStreaming: true, supportsCancellation: true }; },
+        async startSession(wd) { return { id: 's-add', runtimeName: 'agy', workingDirectory: wd, startedAt: new Date().toISOString() }; },
+        async executeTask(req) {
+          fs.writeFileSync(path.join(req.workingDirectory, 'test', 'brand-new.test.js'), 'assert(1 === 1);\n', 'utf8');
+          return { sessionId: req.sessionId, success: true, exitCode: 0, output: 'ok', errorOutput: '', durationMs: 1, cancelled: false };
+        },
+        async cancelSession() { return false; },
+      };
+      const resAdd = await orchestrator.runTask({
+        taskId: tAdd.id,
+        adapter: addAdapter,
+        workspaceMode: 'worktree',
+        worktreeBaseDir: path.join(tmpDir, 'wt2'),
+        homeDir: tmpDir,
+        review: false,
+        verificationProfile,
+      });
+      assert.equal(resAdd.status, 'completed');
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

@@ -972,12 +972,20 @@ export class Orchestrator {
     const ws = wsMgr.getById(workspaceId);
     if (!ws || !fs.existsSync(ws.path)) return [];
 
+    const summary = await wsMgr.getChangedFiles(workspaceId);
+    const modifiedSet = new Set(summary.modified);
     const tampered = new Set<string>();
     const criticalConfigRe =
-      /(^|\/)(\.afh\/config\.json|vitest\.config\.[^/]+|jest\.config\.[^/]+|playwright\.config\.[^/]+|tsconfig\.json)$/;
+      /(^|\/)(\.afh\/config\.json|vitest\.(config|setup)\.[^/]+|jest\.(config|setup)\.[^/]+|playwright\.config\.[^/]+|\.mocharc\.[^/]+|pytest\.ini|conftest\.py|Makefile|scripts\/test\.[^/]+|tsconfig\.json)$/;
+    const testPathRe =
+      /(\.(test|spec)\.[jt]sx?$)|(^|\/)(test|tests|__tests__|spec|specs)\/|(^|\/)test_[^/]+\.py$|[^/]+_test\.(py|go|rs)$/;
 
     for (const file of changedFiles) {
       if (criticalConfigRe.test(file)) {
+        tampered.add(file);
+        continue;
+      }
+      if (modifiedSet.has(file) && testPathRe.test(file)) {
         tampered.add(file);
         continue;
       }
@@ -1013,7 +1021,6 @@ export class Orchestrator {
         { cwd: ws.path }
       );
       const entries = stdout.split('\0').filter(Boolean);
-      const testPathRe = /(\.(test|spec)\.[jt]sx?$)|(^|\/)(test|tests|__tests__)\//;
       for (const entry of entries) {
         const xy = entry.slice(0, 2);
         const filePath = entry.slice(3);
