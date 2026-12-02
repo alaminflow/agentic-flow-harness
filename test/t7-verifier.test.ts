@@ -71,6 +71,22 @@ describe('T7: Verifier hardening', () => {
       );
       assert.equal(abortRes.passed, false);
       assert.equal(abortRes.checks.length, 1);
+      assert.equal(abortRes.checks[0]?.failureClass, 'execution_error');
+
+      // D3: SIGTERM-ignoring check is escalated to SIGKILL on process group
+      const stubbornRes = await verifier.runProfile(task.id, run.id, os.tmpdir(), {
+        name: 'stubborn',
+        checks: [
+          {
+            name: 'ignore-sigterm',
+            command: process.execPath,
+            args: ['-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);'],
+            timeoutMs: 80,
+          },
+        ],
+      });
+      assert.equal(stubbornRes.passed, false);
+      assert.equal(stubbornRes.checks[0]?.failureClass, 'timeout');
     } finally {
       db.close();
     }
