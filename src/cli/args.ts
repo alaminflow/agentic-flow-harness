@@ -12,6 +12,7 @@ const BOOLEAN_FLAGS = new Set([
   'allow-tampered',
   'allow-secrets',
   'allow-unverified',
+  'review',
   'dry-run',
   'local',
   'land',

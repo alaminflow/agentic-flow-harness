@@ -140,7 +140,7 @@ export class AntigravityAdapter implements AgentAdapter {
   buildArgs(request: AgentExecutionRequest): string[] {
     const args = ['-p', request.prompt, '--output-format', 'json'];
     if (request.readOnly) {
-      args.push('--mode', 'default');
+      args.push('--mode', 'plan');
     } else if (request.isolatedWorkspace) {
       args.push('--dangerously-skip-permissions');
     } else {

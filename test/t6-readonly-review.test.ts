@@ -48,8 +48,12 @@ describe('T6: Read-only reviewer', () => {
     const agy = new AntigravityAdapter();
     assert.deepEqual(
       agy.buildArgs({ sessionId: 's2', prompt: 'review', workingDirectory: '/tmp', readOnly: true, isolatedWorkspace: true }),
-      ['-p', 'review', '--output-format', 'json', '--mode', 'default']
+      ['-p', 'review', '--output-format', 'json', '--mode', 'plan']
     );
+
+    const parsed = parseArgs(['run', '--review', 'abc123']);
+    assert.equal(parsed.flags['review'], true);
+    assert.deepEqual(parsed.positionals, ['run', 'abc123']);
 
     const oc = new OpenCodeAdapter();
     assert.deepEqual(
@@ -166,6 +170,75 @@ if (prompt.includes('Fresh-Context Code & Integration Review')) {
       assert.deepEqual(calls, ['exec', 'review']);
     } finally {
       process.env.PATH = prevPath;
+      db.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('fails closed when reviewer modifies the worktree and rejects --review --in-place', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'afh-t6-mut-'));
+    const repoDir = path.join(tmpDir, 'repo');
+    fs.mkdirSync(repoDir);
+    execFileSync('git', ['init'], { cwd: repoDir });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repoDir });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoDir });
+    fs.writeFileSync(path.join(repoDir, 'a.txt'), 'a\n', 'utf8');
+    execFileSync('git', ['add', '.'], { cwd: repoDir });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: repoDir });
+
+    const db = openDatabase(':memory:');
+    try {
+      runMigrations(db);
+      const repos = createRepositories(db);
+      const proj = repos.projects.create({ name: 'T6Mut', rootPath: repoDir });
+      const task = new TaskEngine(db).createTask({ projectId: proj.id, title: 'Review mut', description: 'D', type: 'feature', retryBudget: 0 });
+      const cfg = loadConfig(process.env, repoDir);
+      cfg.homeDir = tmpDir;
+
+      // 1. CLI rejects --review --in-place
+      const cliCode = await handleRunOrQuick(
+        {
+          db,
+          config: cfg,
+          cwd: repoDir,
+          args: parseArgs(['run', task.id, '--review', '--in-place']),
+          json: true,
+        },
+        false
+      );
+      assert.equal(cliCode, 2);
+
+      // 2. Reviewer modifying worktree fails closed
+      const mutatingReviewer: AgentAdapter = {
+        name: 'agy',
+        async detectRuntime() { return { name: 'agy', available: true, supportsStreaming: true, supportsCancellation: true }; },
+        async startSession(wd) { return { id: 's-mut', runtimeName: 'agy', workingDirectory: wd, startedAt: new Date().toISOString() }; },
+        async executeTask(req) {
+          if (req.prompt.includes('Fresh-Context Code & Integration Review')) {
+            fs.writeFileSync(path.join(req.workingDirectory, 'pwned.txt'), 'mutated\n', 'utf8');
+            return { sessionId: req.sessionId, success: true, exitCode: 0, output: 'REVIEW_APPROVED', errorOutput: '', durationMs: 1, cancelled: false };
+          }
+          fs.writeFileSync(path.join(req.workingDirectory, 'out.txt'), 'ok\n', 'utf8');
+          return { sessionId: req.sessionId, success: true, exitCode: 0, output: 'done', errorOutput: '', durationMs: 1, cancelled: false };
+        },
+        async cancelSession() { return false; },
+      };
+
+      const res = await new Orchestrator(db).runTask({
+        taskId: task.id,
+        adapter: mutatingReviewer,
+        workspaceMode: 'worktree',
+        worktreeBaseDir: path.join(tmpDir, 'wt'),
+        homeDir: tmpDir,
+        review: true,
+        verificationProfile: {
+          name: 'node-check',
+          checks: [{ name: 'ok', command: process.execPath, args: ['-e', 'process.exit(0)'] }],
+        },
+      });
+      assert.equal(res.status, 'failed');
+      assert.ok(res.summary.includes('Read-only review modified the worktree'));
+    } finally {
       db.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

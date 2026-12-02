@@ -342,6 +342,9 @@ export class Orchestrator {
     let currentAttempt = startAttempt;
 
     try {
+      if (options.review && effectiveWorkspaceMode === 'in-place' && options.adapter.name !== 'mock') {
+        throw new Error('--review requires worktree isolation and cannot be used with --in-place.');
+      }
       if (
         CODE_TASK_TYPES.has(task.type) &&
         (!verificationProfile || verificationProfile.checks.length === 0)
@@ -583,6 +586,15 @@ export class Orchestrator {
       if (options.review && workspaceId) {
         const diff = await wsMgr.getDiff(workspaceId).catch(() => '');
         if (diff.trim().length > 0) {
+          const preReviewStatus = (
+            await execFileAsync(
+              'git',
+              ['status', '--porcelain=v1', '-z', '--untracked-files=all'],
+              { cwd: workingDir, maxBuffer: 20 * 1024 * 1024 }
+            )
+          ).stdout;
+          const preReviewDiffHash = crypto.createHash('sha256').update(diff).digest('hex');
+
           const reviewPrompt = [
             `# Fresh-Context Code & Integration Review`,
             `Task: ${task.title}`,
@@ -598,7 +610,7 @@ export class Orchestrator {
               sessionId: revSession.id,
               prompt: reviewPrompt,
               workingDirectory: workingDir,
-              model: options.model ?? cfg.defaultModel,
+              model: options.model ?? cfg.modelRouting?.[task.type] ?? cfg.defaultModel,
               isolatedWorkspace: false,
               readOnly: true,
               jsonSchema: {
@@ -619,6 +631,24 @@ export class Orchestrator {
             });
           } finally {
             fs.rmSync(pidFile, { force: true });
+          }
+
+          const postReviewStatus = (
+            await execFileAsync(
+              'git',
+              ['status', '--porcelain=v1', '-z', '--untracked-files=all'],
+              { cwd: workingDir, maxBuffer: 20 * 1024 * 1024 }
+            )
+          ).stdout;
+          const postReviewDiff = await wsMgr.getDiff(workspaceId).catch(() => '');
+          const postReviewDiffHash = crypto.createHash('sha256').update(postReviewDiff).digest('hex');
+          if (postReviewStatus !== preReviewStatus || postReviewDiffHash !== preReviewDiffHash) {
+            this.repos.events.append(
+              'review.worktree_modified',
+              { preReviewDiffHash, postReviewDiffHash },
+              { taskId: task.id, runId: run.id }
+            );
+            throw new Error('Read-only review modified the worktree — failing closed.');
           }
           const rejectedIdx = revResult.output.indexOf('REVIEW_REJECTED:');
           let approved: boolean;

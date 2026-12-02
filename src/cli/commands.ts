@@ -324,6 +324,10 @@ export async function handleRunOrQuick(ctx: CliContext, isQuick: boolean): Promi
   const workflowName = getStringFlag(ctx.args.flags, 'workflow');
   const workspaceMode = getWorkspaceModeFlag(ctx);
   const review = getBoolFlag(ctx.args.flags, 'review');
+  if (review && workspaceMode === 'in-place') {
+    process.stderr.write('--review requires worktree isolation and cannot be used with --in-place.\n');
+    return 2;
+  }
   const adapter = new AdapterRegistry().get(adapterName);
 
   let taskId: string;
