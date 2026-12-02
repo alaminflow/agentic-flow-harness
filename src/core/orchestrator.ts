@@ -477,6 +477,9 @@ export class Orchestrator {
         mcpServers,
         repoInstructions,
         previousFeedback: lastFeedback || undefined,
+        workingDirectory: workingDir,
+        verificationChecks: verificationProfile?.checks,
+        requireChanges: !NON_CODE_TASK_TYPES.has(task.type),
       });
 
       const session = await options.adapter.startSession(workingDir);

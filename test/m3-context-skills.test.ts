@@ -78,4 +78,40 @@ describe('Milestone 3: Real Context, Memory Injection & Modular Skills', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('includes Verification/Workspace/Rules, caps oversized feedback, and ranks content matches (I1, I2)', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'afh-m3-i1i2-'));
+    const db = openDatabase(':memory:');
+    try {
+      runMigrations(db);
+      fs.writeFileSync(path.join(tmpDir, 'README.md'), 'Project docs\n');
+      fs.writeFileSync(path.join(tmpDir, 'handler.ts'), 'export function calculatePaginationOffset(page: number) { return page - 1; }\n');
+
+      const bundle = retrieveContext(tmpDir, { query: 'calculatePaginationOffset', maxFiles: 1 });
+      assert.equal(bundle.items[0]?.relativePath, 'handler.ts');
+
+      const proj = new ProjectRegistry(db).registerProject('I1', tmpDir);
+      const task = new TaskEngine(db).createTask({ projectId: proj.id, title: 'Fix pagination', description: 'D', type: 'feature' });
+      const hugeFeedback = 'x'.repeat(20_000);
+      const prompt = buildExecutionPrompt({
+        project: proj,
+        task,
+        context: bundle,
+        workingDirectory: tmpDir,
+        verificationChecks: [{ name: 'test', command: 'npm', args: ['test'] }],
+        requireChanges: true,
+        previousFeedback: hugeFeedback,
+      });
+
+      assert.ok(prompt.includes('## Workspace'));
+      assert.ok(prompt.includes('## Verification'));
+      assert.ok(prompt.includes('## Rules'));
+      assert.ok(prompt.includes('`npm test`'));
+      assert.ok(prompt.includes('...[truncated]'));
+      assert.ok(prompt.length < 15_000);
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

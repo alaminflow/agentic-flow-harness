@@ -129,8 +129,32 @@ export function retrieveContext(
     }
     for (const term of queryTerms) {
       if (lower.includes(term)) {
-        score += 20;
+        score += 30;
         reason = `matches query "${term}"`;
+      }
+    }
+    if (queryTerms.length > 0) {
+      try {
+        const full = path.join(rootPath, relPath);
+        const st = fs.statSync(full);
+        if (st.isFile() && st.size > 0 && st.size <= 64 * 1024) {
+          const buf = fs.readFileSync(full);
+          if (!buf.includes(0)) {
+            const textLower = buf.toString('utf8').toLowerCase();
+            let contentHits = 0;
+            for (const term of queryTerms) {
+              if (textLower.includes(term)) {
+                contentHits += 8;
+                if (reason === 'repository file') {
+                  reason = `matches content "${term}"`;
+                }
+              }
+            }
+            score += Math.min(16, contentHits);
+          }
+        }
+      } catch {
+        // Ignore unreadable file
       }
     }
     return { relPath, score, reason };

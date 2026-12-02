@@ -2,6 +2,7 @@ import type { ProjectRecord, TaskRecord } from '../db/types.js';
 import type { MemoryEntry } from './memory-store.js';
 import { formatContextForPrompt, type ContextBundle } from './context-engine.js';
 import type { SkillDefinition, WorkflowDefinition } from '../workflows/types.js';
+import type { VerificationCheck } from '../verification/verifier.js';
 
 export interface PromptBuildInput {
   project: ProjectRecord;
@@ -13,6 +14,9 @@ export interface PromptBuildInput {
   mcpServers?: Array<{ name: string; description?: string }>;
   repoInstructions?: string;
   previousFeedback?: string;
+  workingDirectory?: string;
+  verificationChecks?: VerificationCheck[];
+  requireChanges?: boolean;
 }
 
 /** Assembles a bounded, provenance-rich execution prompt for the agent runtime. */
@@ -96,6 +100,27 @@ export function buildExecutionPrompt(input: PromptBuildInput): string {
     }
   }
 
+  if (input.workingDirectory) {
+    sections.push(
+      `## Workspace\nWorking directory: ${input.workingDirectory}\nAll edits must remain inside this directory.`
+    );
+  }
+
+  if (input.verificationChecks && input.verificationChecks.length > 0) {
+    const checkLines = input.verificationChecks
+      .map((c) => `- **${c.name}**: \`${[c.command, ...(c.args ?? [])].join(' ')}\``)
+      .join('\n');
+    sections.push(`## Verification\nThese checks will run automatically after your changes:\n${checkLines}`);
+  }
+
+  const rules: string[] = [
+    'Do not modify or weaken existing test files, runner configs, or package.json scripts to pass verification.',
+  ];
+  if (input.requireChanges) {
+    rules.push('This task requires concrete file changes in the workspace (empty diffs fail).');
+  }
+  sections.push(`## Rules\n${rules.map((r) => `- ${r}`).join('\n')}`);
+
   const contextText = formatContextForPrompt(input.context);
   if (contextText) {
     sections.push(
@@ -104,8 +129,13 @@ export function buildExecutionPrompt(input: PromptBuildInput): string {
   }
 
   if (input.previousFeedback) {
+    const MAX_FEEDBACK_CHARS = 8192;
+    const boundedFeedback =
+      input.previousFeedback.length > MAX_FEEDBACK_CHARS
+        ? `...[truncated]\n${input.previousFeedback.slice(-MAX_FEEDBACK_CHARS)}`
+        : input.previousFeedback;
     sections.push(
-      `## Previous Attempt Failed — Fix These Issues\n${input.previousFeedback}`
+      `## Previous Attempt Failed — Fix These Issues\n${boundedFeedback}`
     );
   }
 
