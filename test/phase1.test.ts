@@ -1,9 +1,16 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
 import { loadConfig, ConfigError } from '../src/core/config.js';
 import { openDatabase } from '../src/db/connection.js';
 import { runMigrations } from '../src/db/migrator.js';
 import { runCli } from '../src/cli/index.js';
+
+const execFileAsync = promisify(execFile);
 
 describe('Phase 1: Core Foundation', () => {
   it('loads default config safely', () => {
@@ -41,5 +48,24 @@ describe('Phase 1: Core Foundation', () => {
 
   it('CLI unknown command returns exit code 1', async () => {
     assert.equal(await runCli(['nonexistent']), 1);
+  });
+
+  it('handles 8 concurrent CLI invocations on a fresh SQLite DB without locking or migration races (J1)', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'afh-p1-race-'));
+    const cliPath = path.resolve(process.cwd(), 'dist/src/cli/index.js');
+    const env = { ...process.env, AFH_HOME: tmpDir, AFH_DB_PATH: path.join(tmpDir, 'afh.sqlite') };
+    try {
+      const results = await Promise.all(
+        Array.from({ length: 8 }, () =>
+          execFileAsync(process.execPath, [cliPath, 'status', '--json'], { env })
+        )
+      );
+      for (const r of results) {
+        const parsed = JSON.parse(r.stdout);
+        assert.equal(typeof parsed.totalTasks, 'number');
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
