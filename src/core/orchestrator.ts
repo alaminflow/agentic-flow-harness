@@ -52,42 +52,72 @@ export function tokenizeCommand(input: string): string[] {
   return tokens;
 }
 
-function isPidFileAlive(pidFile: string): boolean {
-  if (!fs.existsSync(pidFile)) return false;
-  const rawPid = Number(fs.readFileSync(pidFile, 'utf8').trim());
-  if (!Number.isInteger(rawPid) || rawPid <= 0) return false;
+function getPidStartTime(pid: number): string | undefined {
+  if (process.platform !== 'linux') return undefined;
   try {
-    process.kill(rawPid, 0);
-    return true;
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+    const rparen = stat.lastIndexOf(')');
+    if (rparen === -1) return undefined;
+    const fields = stat.slice(rparen + 2).trim().split(/\s+/);
+    return fields[19]; // Field 22 (starttime) minus 3 (pid, comm, state-index)
   } catch {
-    return false;
+    return undefined;
   }
 }
 
+function parsePidFile(pidFile: string): { pid: number; startTime?: string } | undefined {
+  if (!fs.existsSync(pidFile)) return undefined;
+  const raw = fs.readFileSync(pidFile, 'utf8').trim();
+  const [pidStr, startTime] = raw.split(':');
+  const pid = Number(pidStr);
+  if (!Number.isInteger(pid) || pid <= 0) return undefined;
+  return { pid, ...(startTime ? { startTime } : {}) };
+}
+
+function isPidFileAlive(pidFile: string): boolean {
+  const parsed = parsePidFile(pidFile);
+  if (!parsed) return false;
+  try {
+    process.kill(parsed.pid, 0);
+  } catch {
+    return false;
+  }
+  if (parsed.startTime) {
+    const actualStart = getPidStartTime(parsed.pid);
+    if (actualStart && actualStart !== parsed.startTime) {
+      return false; // Recycled PID
+    }
+  }
+  return true;
+}
+
 function killPidFile(pidFile: string): boolean {
-  if (!fs.existsSync(pidFile)) return false;
-  const rawPid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+  const parsed = parsePidFile(pidFile);
   let killed = false;
-  if (Number.isInteger(rawPid) && rawPid > 0) {
-    const killPid = (sig: NodeJS.Signals) => {
-      if (process.platform !== 'win32') {
+  if (parsed) {
+    const actualStart = parsed.startTime ? getPidStartTime(parsed.pid) : undefined;
+    const recycled = Boolean(parsed.startTime && actualStart && actualStart !== parsed.startTime);
+    if (!recycled) {
+      const killPid = (sig: NodeJS.Signals) => {
+        if (process.platform !== 'win32') {
+          try {
+            process.kill(-parsed.pid, sig);
+            return true;
+          } catch {
+            // Fall back to direct PID
+          }
+        }
         try {
-          process.kill(-rawPid, sig);
+          process.kill(parsed.pid, sig);
           return true;
         } catch {
-          // Fall back to direct PID
+          return false;
         }
+      };
+      killed = killPid('SIGTERM');
+      if (killed) {
+        setTimeout(() => killPid('SIGKILL'), 2000).unref();
       }
-      try {
-        process.kill(rawPid, sig);
-        return true;
-      } catch {
-        return false;
-      }
-    };
-    killed = killPid('SIGTERM');
-    if (killed) {
-      setTimeout(() => killPid('SIGKILL'), 2000).unref();
     }
   }
   fs.rmSync(pidFile, { force: true });
@@ -205,6 +235,11 @@ export class Orchestrator {
     if (!project) {
       throw new Error(`Project "${task.project_id}" not found.`);
     }
+    // B1: Validate config before claiming task so ConfigError never wedges task in 'running'
+    loadConfig(
+      options.homeDir ? { ...process.env, AFH_HOME: options.homeDir } : process.env,
+      project.root_path
+    );
     if (!this.taskEngine.claimForRun(options.taskId)) {
       throw new Error(
         `Task "${options.taskId}" is already running or cannot be claimed (status: ${task.status}).`
@@ -232,6 +267,10 @@ export class Orchestrator {
 
     const project = this.repos.projects.findById(task.project_id);
     if (!project) throw new Error(`Project "${task.project_id}" not found.`);
+    const cfgForResume = loadConfig(
+      overrides?.homeDir ? { ...process.env, AFH_HOME: overrides.homeDir } : process.env,
+      project.root_path
+    );
     if (!this.taskEngine.claimForRun(task.id)) {
       throw new Error(
         `Task "${task.id}" is already running or cannot be claimed for resume (status: ${task.status}).`
@@ -239,7 +278,6 @@ export class Orchestrator {
     }
     const claimedTask = this.taskEngine.getTask(task.id) ?? { ...task, status: 'running' as const };
 
-    const cfgForResume = loadConfig(process.env, project.root_path);
     const resumeHomeDir = overrides?.homeDir ?? cfgForResume.homeDir;
     const resumeWtBase = overrides?.worktreeBaseDir ?? cfgForResume.worktreeBaseDir ?? path.join(resumeHomeDir, 'worktrees');
     const wsMgr = new WorkspaceManager(this.db, resumeWtBase);
@@ -272,6 +310,9 @@ export class Orchestrator {
   async stopRun(runId: string, adapter?: AgentAdapter, homeDir?: string): Promise<void> {
     const run = this.repos.runs.findById(runId);
     if (!run) throw new Error(`Run "${runId}" not found.`);
+    if (run.status === 'completed' || run.status === 'cancelled' || run.status === 'failed') {
+      return;
+    }
 
     const resolvedHome = homeDir ?? loadConfig(process.env).homeDir;
     const pidFile = path.join(resolvedHome, 'pids', `${runId}.pid`);
@@ -365,6 +406,16 @@ export class Orchestrator {
         const run = this.repos.runs.create(task.id, options.adapter.name);
         lastRunId = run.id;
         this.repos.runs.updateStatus(run.id, 'running');
+        this.repos.runs.touchHeartbeat(run.id);
+        const heartbeatTimer = setInterval(() => {
+          try {
+            this.repos.runs.touchHeartbeat(run.id);
+          } catch {
+            // Ignore if DB closed
+          }
+        }, options.heartbeatIntervalMs ?? 15_000);
+        heartbeatTimer.unref?.();
+        try {
 
       // Set up isolated git worktree on first attempt if in worktree mode inside a git repo
       if (workspaceId) {
@@ -489,15 +540,6 @@ export class Orchestrator {
           outputTimer.unref?.();
         }
       };
-      const heartbeatTimer = setInterval(() => {
-        try {
-          this.repos.runs.touchHeartbeat(run.id);
-        } catch {
-          // Ignore if DB closed
-        }
-      }, options.heartbeatIntervalMs ?? 15_000);
-      heartbeatTimer.unref?.();
-      try {
       try {
         execResult = await options.adapter.executeTask({
           sessionId: session.id,
@@ -514,7 +556,8 @@ export class Orchestrator {
           env: this.buildSanitizedEnv(options.adapter.name, cfg.extraEnvKeys),
           onSpawn: (pid) => {
             fs.mkdirSync(pidDir, { recursive: true });
-            fs.writeFileSync(pidFile, String(pid), 'utf8');
+            const st = getPidStartTime(pid);
+            fs.writeFileSync(pidFile, st ? `${pid}:${st}` : String(pid), 'utf8');
           },
         });
       } finally {
@@ -651,7 +694,8 @@ export class Orchestrator {
               env: this.buildSanitizedEnv(options.adapter.name, cfg.extraEnvKeys),
               onSpawn: (pid) => {
                 fs.mkdirSync(pidDir, { recursive: true });
-                fs.writeFileSync(pidFile, String(pid), 'utf8');
+                const st = getPidStartTime(pid);
+                fs.writeFileSync(pidFile, st ? `${pid}:${st}` : String(pid), 'utf8');
               },
             });
           } finally {
@@ -1203,6 +1247,28 @@ export async function reconcileDoctor(
       taskId: run.task_id,
       detail: `stale run reconciled${killed ? ' (killed PID)' : ''}`,
     });
+  }
+
+  // 1b. Reconcile wedged tasks in running/verifying with no active running run (B1)
+  const wedgedTasks = db
+    .prepare(
+      `SELECT id FROM tasks
+       WHERE status IN ('running', 'verifying')
+         AND id NOT IN (SELECT task_id FROM runs WHERE status = 'running')`
+    )
+    .all() as Array<{ id: string }>;
+
+  for (const wt of wedgedTasks) {
+    try {
+      taskEngine.transitionStatus(wt.id, 'failed', 'wedged task with no active run reconciled');
+      actions.push({
+        type: 'stale_run',
+        taskId: wt.id,
+        detail: 'wedged task with no active run reconciled',
+      });
+    } catch {
+      // Ignore if invalid transition
+    }
   }
 
   // 2. Delete PID files whose runs are terminal or missing

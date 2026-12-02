@@ -216,4 +216,53 @@ describe('T1: Crash-safe runs, atomic run lock, heartbeat, doctor --fix', () => 
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('does not wedge tasks on invalid config, repairs wedged tasks, handles recycled PIDs, and preserves completed runs on stop (B1, F3, K5)', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'afh-t1-b1f3-'));
+    const db = openDatabase(':memory:');
+    try {
+      runMigrations(db);
+      const repos = createRepositories(db);
+      fs.mkdirSync(path.join(tmpDir, '.afh'), { recursive: true });
+      fs.writeFileSync(path.join(tmpDir, '.afh', 'config.json'), JSON.stringify({ defaultWorkspaceMode: 'bogus-mode' }));
+      const proj = repos.projects.create({ name: 'T1B1', rootPath: tmpDir });
+      const engine = new TaskEngine(db);
+      const orch = new Orchestrator(db);
+
+      // B1: ConfigError before claim leaves task 'pending'
+      const tBad = engine.createTask({ projectId: proj.id, title: 'Bad config', description: 'D', type: 'feature' });
+      await assert.rejects(() => orch.runTask({ taskId: tBad.id, adapter: new MockAgentAdapter(), homeDir: tmpDir }));
+      assert.equal(engine.getTask(tBad.id)?.status, 'pending');
+
+      // B1: Wedged task with 0 active runs is repaired by reconcileDoctor
+      const tWedge = engine.createTask({ projectId: proj.id, title: 'Wedged', description: 'D', type: 'feature' });
+      assert.equal(engine.claimForRun(tWedge.id), true);
+      const actions1 = await reconcileDoctor(db, tmpDir);
+      assert.ok(actions1.some((a) => a.taskId === tWedge.id));
+      assert.equal(engine.getTask(tWedge.id)?.status, 'failed');
+
+      // F3: Recycled PID (mismatched start time) is reconciled and NOT killed
+      const tRecycled = engine.createTask({ projectId: proj.id, title: 'Recycled PID', description: 'D', type: 'feature' });
+      assert.equal(engine.claimForRun(tRecycled.id), true);
+      const rRecycled = repos.runs.create(tRecycled.id, 'mock');
+      repos.runs.updateStatus(rRecycled.id, 'running');
+      db.prepare(`UPDATE runs SET heartbeat_at = datetime('now', '-300 seconds') WHERE id = ?`).run(rRecycled.id);
+      const pidDir = path.join(tmpDir, 'pids');
+      fs.mkdirSync(pidDir, { recursive: true });
+      fs.writeFileSync(path.join(pidDir, `${rRecycled.id}.pid`), `${process.pid}:999999999`, 'utf8');
+      const actions2 = await reconcileDoctor(db, tmpDir);
+      assert.ok(actions2.some((a) => a.runId === rRecycled.id && !a.detail.includes('killed PID')));
+      assert.equal(repos.runs.findById(rRecycled.id)?.status, 'failed');
+
+      // K5: stopRun does not overwrite completed run
+      const tDone = engine.createTask({ projectId: proj.id, title: 'Already done', description: 'D', type: 'feature' });
+      const rDone = repos.runs.create(tDone.id, 'mock');
+      repos.runs.updateStatus(rDone.id, 'completed');
+      await orch.stopRun(rDone.id, undefined, tmpDir);
+      assert.equal(repos.runs.findById(rDone.id)?.status, 'completed');
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
