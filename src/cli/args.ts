@@ -14,6 +14,7 @@ const BOOLEAN_FLAGS = new Set([
   'allow-unverified',
   'review',
   'trust-repo-config',
+  'include-project',
   'dry-run',
   'local',
   'land',

@@ -884,7 +884,8 @@ export async function handleMcp(ctx: CliContext): Promise<number> {
     const target =
       getStringFlag(ctx.args.flags, 'target') ??
       path.join(os.homedir(), '.gemini', 'config', 'mcp_config.json');
-    const res = reg.syncToRuntimeConfig(target);
+    const includeProject = getBoolFlag(ctx.args.flags, 'include-project');
+    const res = reg.syncToRuntimeConfig(target, { includeProject });
     if (ctx.json) outJson(res);
     else process.stdout.write(`Synced ${res.synced.length} MCP server(s) (${res.synced.join(', ')}) to ${res.targetPath}\n`);
     return 0;

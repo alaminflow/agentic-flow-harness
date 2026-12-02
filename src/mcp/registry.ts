@@ -125,9 +125,16 @@ export class McpRegistry {
   }
 
   /** Merges enabled AFH MCP servers into a target runtime config (e.g. ~/.gemini/config/mcp_config.json) without removing existing servers. */
-  syncToRuntimeConfig(targetConfigPath: string): { synced: string[]; targetPath: string } {
+  syncToRuntimeConfig(
+    targetConfigPath: string,
+    options: { includeProject?: boolean } = {}
+  ): { synced: string[]; targetPath: string } {
     const existing = readMcpFile(targetConfigPath);
-    const enabled = this.listEnabledServers();
+    const enabled = options.includeProject
+      ? this.listEnabledServers()
+      : Object.entries(readMcpFile(this.globalPath()).mcpServers)
+          .filter(([, cfg]) => !cfg.disabled)
+          .map(([name, config]) => ({ name, config }));
     const synced: string[] = [];
 
     for (const { name, config } of enabled) {

@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { McpRegistry } from '../src/mcp/registry.js';
 import { buildExecutionPrompt } from '../src/core/prompt-builder.js';
+import { loadSkillsFromDisk } from '../src/workflows/loader.js';
+import { WorkflowRegistry } from '../src/workflows/registry.js';
 import { openDatabase } from '../src/db/connection.js';
 import { runMigrations } from '../src/db/migrator.js';
 import { ProjectRegistry } from '../src/core/project-registry.js';
@@ -32,12 +34,20 @@ describe('Milestone 10: MCP Registry, Sync & Prompt Injection', () => {
       const enabled = reg.listEnabledServers();
       assert.equal(enabled.length, 2);
 
-      const syncRes = reg.syncToRuntimeConfig(targetCfg);
+      // H3: Default sync excludes project-scoped MCP servers
+      const syncDefault = reg.syncToRuntimeConfig(targetCfg);
+      assert.deepEqual(syncDefault.synced, ['context7']);
+
+      const syncedDefaultFile = JSON.parse(fs.readFileSync(targetCfg, 'utf8'));
+      assert.ok(syncedDefaultFile.mcpServers.existingServer);
+      assert.ok(syncedDefaultFile.mcpServers.context7);
+      assert.equal(syncedDefaultFile.mcpServers.playwright, undefined);
+
+      // Explicit includeProject syncs both
+      const syncRes = reg.syncToRuntimeConfig(targetCfg, { includeProject: true });
       assert.deepEqual(syncRes.synced.sort(), ['context7', 'playwright']);
 
       const syncedFile = JSON.parse(fs.readFileSync(targetCfg, 'utf8'));
-      assert.ok(syncedFile.mcpServers.existingServer);
-      assert.ok(syncedFile.mcpServers.context7);
       assert.ok(syncedFile.mcpServers.playwright);
 
       assert.equal(reg.removeServer('playwright', 'project'), true);
@@ -68,6 +78,29 @@ describe('Milestone 10: MCP Registry, Sync & Prompt Injection', () => {
       assert.ok(prompt.includes('context7'));
     } finally {
       db.close();
+    }
+  });
+
+  it('rejects symlinked skills in .afh/skills (H2)', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'afh-m10-sym-'));
+    const homeDir = path.join(tmpDir, 'home');
+    const repoDir = path.join(tmpDir, 'repo');
+    const skillsDir = path.join(repoDir, '.afh', 'skills');
+    const secretFile = path.join(tmpDir, 'host-secret.txt');
+    fs.mkdirSync(homeDir, { recursive: true });
+    fs.mkdirSync(skillsDir, { recursive: true });
+    fs.writeFileSync(secretFile, 'TOP_SECRET_HOST_DATA', 'utf8');
+    fs.writeFileSync(path.join(skillsDir, 'legit.md'), 'Legitimate skill instructions', 'utf8');
+    fs.symlinkSync(secretFile, path.join(skillsDir, 'leak.md'));
+
+    try {
+      const reg = new WorkflowRegistry();
+      const loaded = loadSkillsFromDisk(reg, homeDir, repoDir);
+      assert.equal(loaded, 1);
+      assert.equal(reg.listSkills().length, 1);
+      assert.equal(reg.listSkills()[0]?.name, 'legit');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });
