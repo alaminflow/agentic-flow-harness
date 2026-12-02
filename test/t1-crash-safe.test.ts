@@ -161,4 +161,59 @@ describe('T1: Crash-safe runs, atomic run lock, heartbeat, doctor --fix', () => 
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('keeps heartbeat alive during verification and skips live PIDs in reconcileDoctor', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'afh-t1-hb-verify-'));
+    const db = openDatabase(':memory:');
+    try {
+      runMigrations(db);
+      const repos = createRepositories(db);
+      const proj = repos.projects.create({ name: 'T1HB', rootPath: tmpDir });
+      const taskEngine = new TaskEngine(db);
+
+      // 1. Live PID check in reconcileDoctor (R-7)
+      const liveTask = taskEngine.createTask({ projectId: proj.id, title: 'Live PID', description: 'D', type: 'feature' });
+      assert.equal(taskEngine.claimForRun(liveTask.id), true);
+      const liveRun = repos.runs.create(liveTask.id, 'mock');
+      repos.runs.updateStatus(liveRun.id, 'running');
+      db.prepare(`UPDATE runs SET heartbeat_at = datetime('now', '-300 seconds') WHERE id = ?`).run(liveRun.id);
+      const pidDir = path.join(tmpDir, 'pids');
+      fs.mkdirSync(pidDir, { recursive: true });
+      fs.writeFileSync(path.join(pidDir, `${liveRun.id}.pid`), String(process.pid), 'utf8');
+
+      const docActions = await reconcileDoctor(db, tmpDir);
+      assert.equal(docActions.some((a) => a.runId === liveRun.id), false);
+      assert.equal(repos.runs.findById(liveRun.id)?.status, 'running');
+
+      // 2. Heartbeat keeps ticking during verification (FATAL-4)
+      const verifyTask = taskEngine.createTask({ projectId: proj.id, title: 'Slow verify', description: 'D', type: 'feature' });
+      let adapterDoneAt = 0;
+      const res = await new Orchestrator(db).runTask({
+        taskId: verifyTask.id,
+        homeDir: tmpDir,
+        heartbeatIntervalMs: 40,
+        adapter: new MockAgentAdapter(async () => {
+          adapterDoneAt = Date.now();
+          // Backdate heartbeat_at right before verification starts
+          const activeRun = db.prepare(`SELECT id FROM runs WHERE task_id = ?`).get(verifyTask.id) as { id: string };
+          db.prepare(`UPDATE runs SET heartbeat_at = datetime('now', '-300 seconds') WHERE id = ?`).run(activeRun.id);
+          return { output: 'done', exitCode: 0 };
+        }),
+        verificationProfile: {
+          name: 'slow-check',
+          checks: [{ name: 'wait', command: process.execPath, args: ['-e', 'setTimeout(() => process.exit(0), 220)'] }],
+        },
+      });
+      assert.equal(res.status, 'completed');
+      assert.ok(adapterDoneAt > 0);
+      const updatedRun = repos.runs.findById(res.runId);
+      assert.ok(updatedRun?.heartbeat_at);
+      // Heartbeat must have been refreshed after the -300s backdate during verification
+      const hbAgeMs = Date.now() - new Date(`${updatedRun.heartbeat_at.replace(' ', 'T')}Z`).getTime();
+      assert.ok(hbAgeMs < 10_000, `Expected fresh heartbeat_at, got age ${hbAgeMs}ms`);
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

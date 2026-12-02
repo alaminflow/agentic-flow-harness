@@ -52,6 +52,18 @@ export function tokenizeCommand(input: string): string[] {
   return tokens;
 }
 
+function isPidFileAlive(pidFile: string): boolean {
+  if (!fs.existsSync(pidFile)) return false;
+  const rawPid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+  if (!Number.isInteger(rawPid) || rawPid <= 0) return false;
+  try {
+    process.kill(rawPid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function killPidFile(pidFile: string): boolean {
   if (!fs.existsSync(pidFile)) return false;
   const rawPid = Number(fs.readFileSync(pidFile, 'utf8').trim());
@@ -111,6 +123,7 @@ export interface OrchestrateOptions {
   onOutput?: (chunk: string) => void;
   signal?: AbortSignal;
   review?: boolean;
+  heartbeatIntervalMs?: number;
 }
 
 export interface PlanResult {
@@ -451,8 +464,9 @@ export class Orchestrator {
         } catch {
           // Ignore if DB closed
         }
-      }, 15_000);
+      }, options.heartbeatIntervalMs ?? 15_000);
       heartbeatTimer.unref?.();
+      try {
       try {
         execResult = await options.adapter.executeTask({
           sessionId: session.id,
@@ -473,7 +487,6 @@ export class Orchestrator {
       } finally {
         if (outputTimer) clearTimeout(outputTimer);
         flushOutput();
-        clearInterval(heartbeatTimer);
         fs.rmSync(pidFile, { force: true });
       }
 
@@ -690,6 +703,9 @@ export class Orchestrator {
         reportPath: report.path,
         changedFiles,
       };
+      } finally {
+        clearInterval(heartbeatTimer);
+      }
     }
 
     const failSummary = lastFeedback || 'Retry budget exhausted.';
@@ -1051,6 +1067,9 @@ export async function reconcileDoctor(
 
   for (const run of staleRuns) {
     const pidFile = path.join(pidDir, `${run.id}.pid`);
+    if (isPidFileAlive(pidFile)) {
+      continue;
+    }
     const killed = killPidFile(pidFile);
     repos.runs.updateStatus(run.id, 'failed', 'stale run reconciled');
     const task = taskEngine.getTask(run.task_id);
