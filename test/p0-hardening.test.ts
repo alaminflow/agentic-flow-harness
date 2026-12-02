@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { describe, it } from 'node:test';
 import { openDatabase } from '../src/db/connection.js';
 import { runMigrations } from '../src/db/migrator.js';
+import { createRepositories } from '../src/db/repositories.js';
 import { ProjectRegistry } from '../src/core/project-registry.js';
 import { TaskEngine } from '../src/core/task-engine.js';
 import { Orchestrator } from '../src/core/orchestrator.js';
@@ -133,6 +134,54 @@ describe('P0 Hardening & Safety', () => {
       });
       assert.equal(res.status, 'failed');
       assert.ok(res.summary.includes('No verification checks resolvable'));
+    } finally {
+      db.close();
+      fs.rmSync(tmpRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects invalid task types and keeps completed runs successful when report write fails (F1, D2)', async () => {
+    const db = openDatabase(':memory:');
+    runMigrations(db);
+    const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'afh-p0-f1d2-'));
+    try {
+      const registry = new ProjectRegistry(db);
+      const proj = registry.registerProject('p0-f1d2', tmpRepo);
+      const engine = new TaskEngine(db);
+
+      // D2: Invalid task type is rejected
+      assert.throws(
+        () => engine.createTask({ projectId: proj.id, title: 'Bad type', description: 'D', type: 'featrue' as never }),
+        /Invalid task type/
+      );
+
+      // F1: Make reports path a file so writeReport fails with EEXIST/ENOTDIR
+      const unwritableHome = path.join(tmpRepo, 'home-file');
+      fs.writeFileSync(path.join(tmpRepo, 'home-blocker'), 'x', 'utf8');
+      fs.mkdirSync(unwritableHome, { recursive: true });
+      fs.writeFileSync(path.join(unwritableHome, 'reports'), 'not-a-dir', 'utf8');
+
+      const task = engine.createTask({
+        projectId: proj.id,
+        title: 'Report fail',
+        description: 'Should still complete',
+        type: 'feature',
+      });
+      const res = await new Orchestrator(db).runTask({
+        taskId: task.id,
+        adapter: new MockAgentAdapter(),
+        homeDir: unwritableHome,
+        verificationProfile: {
+          name: 'node-check',
+          checks: [{ name: 'ok', command: process.execPath, args: ['-e', 'process.exit(0)'] }],
+        },
+      });
+      assert.equal(res.status, 'completed');
+      assert.equal(createRepositories(db).runs.findById(res.runId)?.status, 'completed');
+      const warnEvents = createRepositories(db).events
+        .listByTask(task.id)
+        .filter((e) => e.event_type === 'report.write_failed');
+      assert.equal(warnEvents.length, 1);
     } finally {
       db.close();
       fs.rmSync(tmpRepo, { recursive: true, force: true });

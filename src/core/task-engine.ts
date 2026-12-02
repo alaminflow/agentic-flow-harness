@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { withTransaction } from '../db/connection.js';
 import { createRepositories, type CreateTaskInput } from '../db/repositories.js';
-import type { EventRecord, TaskRecord, TaskStatus } from '../db/types.js';
+import { ALL_TASK_TYPES, type EventRecord, type TaskRecord, type TaskStatus } from '../db/types.js';
 
 const ALLOWED_TRANSITIONS: Record<TaskStatus, ReadonlySet<TaskStatus>> = {
   pending: new Set(['planned', 'running', 'blocked', 'cancelled']),
@@ -29,6 +29,11 @@ export class TaskEngine {
   }
 
   createTask(input: CreateTaskInput): TaskRecord {
+    if (!ALL_TASK_TYPES.has(input.type)) {
+      throw new TaskLifecycleError(
+        `Invalid task type "${String(input.type)}". Allowed types: ${[...ALL_TASK_TYPES].join(', ')}.`
+      );
+    }
     return withTransaction(this.db, () => {
       const task = this.repos.tasks.create(input);
       this.repos.events.append(

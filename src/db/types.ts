@@ -13,6 +13,22 @@ export type TaskType =
   | 'post-deployment'
   | 'general';
 
+export const ALL_TASK_TYPES: ReadonlySet<TaskType> = new Set<TaskType>([
+  'feature',
+  'bug-fix',
+  'refactor',
+  'code-review',
+  'test',
+  'documentation',
+  'research',
+  'analysis',
+  'maintenance',
+  'devops',
+  'deployment',
+  'post-deployment',
+  'general',
+]);
+
 export type TaskStatus =
   | 'pending'
   | 'planned'

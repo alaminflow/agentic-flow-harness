@@ -13,7 +13,7 @@ import { analyzeRepository, ProjectRegistry } from '../core/project-registry.js'
 import { TaskEngine } from '../core/task-engine.js';
 import { WorkspaceManager } from '../core/workspace-manager.js';
 import { createRepositories } from '../db/repositories.js';
-import type { ArtifactRecord, ProjectRecord, TaskRecord, TaskStatus, TaskType } from '../db/types.js';
+import { ALL_TASK_TYPES, type ArtifactRecord, type ProjectRecord, type TaskRecord, type TaskStatus, type TaskType } from '../db/types.js';
 import { MCP_TEMPLATES, McpRegistry } from '../mcp/registry.js';
 import { PolicyEngine } from '../policy/policy-engine.js';
 import { createUiServer } from '../ui/server.js';
@@ -163,7 +163,14 @@ export async function handleTask(ctx: CliContext): Promise<number> {
     }
     const proj = resolveProject(ctx.db, ctx.cwd, getStringFlag(ctx.args.flags, 'project'));
     const description = getStringFlag(ctx.args.flags, 'description') ?? title;
-    const type = (getStringFlag(ctx.args.flags, 'type') ?? 'feature') as TaskType;
+    const rawType = getStringFlag(ctx.args.flags, 'type') ?? 'feature';
+    if (!ALL_TASK_TYPES.has(rawType as TaskType)) {
+      process.stderr.write(
+        `Invalid task type "${rawType}". Allowed: ${[...ALL_TASK_TYPES].join(', ')}\n`
+      );
+      return 2;
+    }
+    const type = rawType as TaskType;
     const criteria = getStringFlag(ctx.args.flags, 'criteria');
     const priority = Number(getStringFlag(ctx.args.flags, 'priority') ?? 0);
     const retryBudget = Number(getStringFlag(ctx.args.flags, 'retry') ?? ctx.config.defaultRetryBudget);
@@ -339,7 +346,14 @@ export async function handleRunOrQuick(ctx: CliContext, isQuick: boolean): Promi
     }
     const proj = resolveProject(ctx.db, ctx.cwd, getStringFlag(ctx.args.flags, 'project'));
     const title = getStringFlag(ctx.args.flags, 'title') ?? desc.slice(0, 72);
-    const type = (getStringFlag(ctx.args.flags, 'type') ?? workflowName ?? 'feature') as TaskType;
+    const rawType = getStringFlag(ctx.args.flags, 'type') ?? workflowName ?? 'feature';
+    if (!ALL_TASK_TYPES.has(rawType as TaskType)) {
+      process.stderr.write(
+        `Invalid task type "${rawType}". Allowed: ${[...ALL_TASK_TYPES].join(', ')}\n`
+      );
+      return 2;
+    }
+    const type = rawType as TaskType;
     const task = new TaskEngine(ctx.db).createTask({
       projectId: proj.id,
       title,

@@ -6,7 +6,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
-const CODE_TASK_TYPES = new Set(['feature', 'bug-fix', 'refactor', 'test']);
+const NON_CODE_TASK_TYPES = new Set(['documentation', 'research', 'analysis', 'code-review']);
 
 export function tokenizeCommand(input: string): string[] {
   const tokens: string[] = [];
@@ -95,7 +95,7 @@ function killPidFile(pidFile: string): boolean {
 }
 import type { AgentAdapter } from '../adapters/types.js';
 import { createRepositories } from '../db/repositories.js';
-import type { CheckpointRecord, ProjectRecord, TaskRecord } from '../db/types.js';
+import type { ArtifactRecord, CheckpointRecord, ProjectRecord, TaskRecord } from '../db/types.js';
 import { loadConfig, type WorkspaceMode, type WorkspaceSetupConfig } from './config.js';
 import { retrieveContext } from './context-engine.js';
 import { MemoryStore } from './memory-store.js';
@@ -346,7 +346,7 @@ export class Orchestrator {
         throw new Error('--review requires worktree isolation and cannot be used with --in-place.');
       }
       if (
-        CODE_TASK_TYPES.has(task.type) &&
+        !NON_CODE_TASK_TYPES.has(task.type) &&
         (!verificationProfile || verificationProfile.checks.length === 0)
       ) {
         throw new Error('No verification checks resolvable — add verificationChecks to .afh/config.json');
@@ -525,7 +525,7 @@ export class Orchestrator {
         if (currentTask && currentTask.status !== 'cancelled' && currentTask.status !== 'completed') {
           this.taskEngine.transitionStatus(task.id, 'cancelled', 'Execution cancelled');
         }
-        const report = this.writeReport(homeDir, project, task, run.id, options.adapter.name, attempt, 'cancelled', 'Execution cancelled.', workspaceId, wsMgr, lastChecks, lastOutput);
+        const report = this.safeWriteReport(homeDir, project, task, run.id, options.adapter.name, attempt, 'cancelled', 'Execution cancelled.', workspaceId, wsMgr, lastChecks, lastOutput);
         return {
           taskId: task.id,
           runId: run.id,
@@ -533,7 +533,7 @@ export class Orchestrator {
           status: 'cancelled',
           summary: 'Execution cancelled.',
           workspaceId,
-          reportPath: report.path,
+          ...(report ? { reportPath: report.path } : {}),
         };
       }
 
@@ -684,7 +684,7 @@ export class Orchestrator {
         options.adapter.name !== 'mock' &&
         workspaceId &&
         changedFiles.length === 0 &&
-        CODE_TASK_TYPES.has(task.type)
+        !NON_CODE_TASK_TYPES.has(task.type)
       ) {
         lastFeedback = 'No files were modified in the worktree (empty diff).';
         this.repos.runs.updateStatus(run.id, 'failed', lastFeedback);
@@ -726,7 +726,7 @@ export class Orchestrator {
       }
 
       const summary = `Completed in ${attempt} attempt(s).`;
-      const report = this.writeReport(homeDir, project, task, run.id, options.adapter.name, attempt, 'completed', summary, workspaceId, wsMgr, lastChecks, lastOutput, changedFiles);
+      const report = this.safeWriteReport(homeDir, project, task, run.id, options.adapter.name, attempt, 'completed', summary, workspaceId, wsMgr, lastChecks, lastOutput, changedFiles);
 
       return {
         taskId: task.id,
@@ -735,7 +735,7 @@ export class Orchestrator {
         status: 'completed',
         summary,
         ...(workspaceId ? { workspaceId } : {}),
-        reportPath: report.path,
+        ...(report ? { reportPath: report.path } : {}),
         changedFiles,
       };
       } finally {
@@ -752,7 +752,7 @@ export class Orchestrator {
       await wsMgr.cleanupWorktree(workspaceId, project.root_path).catch(() => {});
       workspaceId = undefined;
     }
-    const report = this.writeReport(homeDir, project, task, lastRunId, options.adapter.name, maxAttempts, 'failed', failSummary, workspaceId, wsMgr, lastChecks, lastOutput, changedFiles);
+    const report = this.safeWriteReport(homeDir, project, task, lastRunId, options.adapter.name, maxAttempts, 'failed', failSummary, workspaceId, wsMgr, lastChecks, lastOutput, changedFiles);
 
     return {
       taskId: task.id,
@@ -761,7 +761,7 @@ export class Orchestrator {
       status: 'failed',
       summary: failSummary,
       ...(workspaceId ? { workspaceId } : {}),
-      reportPath: report.path,
+      ...(report ? { reportPath: report.path } : {}),
       changedFiles,
     };
     } catch (err) {
@@ -770,7 +770,10 @@ export class Orchestrator {
         const fallbackRun = this.repos.runs.create(task.id, options.adapter.name);
         lastRunId = fallbackRun.id;
       }
-      this.repos.runs.updateStatus(lastRunId, 'failed', msg);
+      const existingRun = this.repos.runs.findById(lastRunId);
+      if (!existingRun || (existingRun.status !== 'completed' && existingRun.status !== 'cancelled')) {
+        this.repos.runs.updateStatus(lastRunId, 'failed', msg);
+      }
       const currentTask = this.taskEngine.getTask(task.id);
       if (currentTask && currentTask.status !== 'failed' && currentTask.status !== 'completed' && currentTask.status !== 'cancelled') {
         try {
@@ -1033,6 +1036,48 @@ export class Orchestrator {
     }
 
     return [...tampered];
+  }
+
+  private safeWriteReport(
+    homeDir: string,
+    project: ProjectRecord,
+    task: TaskRecord,
+    runId: string,
+    adapterName: string,
+    attempts: number,
+    status: 'completed' | 'failed' | 'cancelled',
+    summary: string,
+    workspaceId: string | undefined,
+    wsMgr: WorkspaceManager,
+    checks: CheckEvidence[] = [],
+    agentOutput?: string,
+    changedFiles?: string[]
+  ): ArtifactRecord | undefined {
+    try {
+      return this.writeReport(
+        homeDir,
+        project,
+        task,
+        runId,
+        adapterName,
+        attempts,
+        status,
+        summary,
+        workspaceId,
+        wsMgr,
+        checks,
+        agentOutput ?? '',
+        changedFiles
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      try {
+        this.repos.events.append('report.write_failed', { error: msg }, { taskId: task.id, runId });
+      } catch {
+        // Ignore DB error
+      }
+      return undefined;
+    }
   }
 
   private writeReport(
