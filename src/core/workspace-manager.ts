@@ -196,7 +196,15 @@ export class WorkspaceManager {
   async landWorktree(
     workspaceId: string,
     repoPath: string,
-    options: { cleanup?: boolean; force?: boolean; commitMessage?: string } = {}
+    options: {
+      cleanup?: boolean;
+      force?: boolean;
+      allowDirty?: boolean;
+      allowTampered?: boolean;
+      allowSecrets?: boolean;
+      allowUnverified?: boolean;
+      commitMessage?: string;
+    } = {}
   ): Promise<LandResult> {
     const ws = this.getById(workspaceId);
     if (!ws) throw new WorkspaceError(`Workspace "${workspaceId}" not found.`);
@@ -204,19 +212,49 @@ export class WorkspaceManager {
       throw new WorkspaceError(`Workspace "${workspaceId}" is not active.`);
     }
 
-    if (!options.force && (await this.hasUncommittedChanges(repoPath))) {
+    const allowDirty = Boolean(options.allowDirty ?? options.force);
+    const allowTampered = Boolean(options.allowTampered ?? options.force);
+    const allowSecrets = Boolean(options.allowSecrets ?? options.force);
+    const allowUnverified = Boolean(options.allowUnverified ?? options.force);
+
+    if (!allowDirty && (await this.hasUncommittedChanges(repoPath))) {
       throw new WorkspaceError(
-        `Target repository "${repoPath}" has uncommitted changes. Commit or stash them before landing (or pass --force).`
+        `Target repository "${repoPath}" has uncommitted changes. Commit or stash them before landing (or pass --allow-dirty).`
       );
     }
 
-    if (!options.force && ws.run_id) {
+    if (ws.run_id) {
       const runRow = this.db
-        .prepare(`SELECT requires_force_land FROM runs WHERE id = ?`)
-        .get(ws.run_id) as { requires_force_land?: number } | undefined;
-      if (runRow?.requires_force_land === 1) {
+        .prepare(`SELECT status, task_id, requires_force_land FROM runs WHERE id = ?`)
+        .get(ws.run_id) as { status?: string; task_id?: string; requires_force_land?: number } | undefined;
+
+      if (!allowUnverified) {
+        if (!runRow || runRow.status !== 'completed') {
+          throw new WorkspaceError(
+            `Cannot land run "${ws.run_id.slice(0, 8)}": run status is "${runRow?.status ?? 'unknown'}" (expected "completed"). Pass --allow-unverified to override.`
+          );
+        }
+        const taskRow = runRow.task_id
+          ? (this.db.prepare(`SELECT type FROM tasks WHERE id = ?`).get(runRow.task_id) as { type?: string } | undefined)
+          : undefined;
+        const verRows = this.db
+          .prepare(`SELECT status FROM verifications WHERE run_id = ? ORDER BY created_at DESC`)
+          .all(ws.run_id) as Array<{ status: string }>;
+        const hasPassedVerification = verRows.some((v) => v.status === 'passed');
+        const hasFailedVerification = verRows.some((v) => v.status !== 'passed');
+        const requiresCodeVerification = taskRow?.type
+          ? ['feature', 'bug-fix', 'refactor', 'test'].includes(taskRow.type)
+          : false;
+        if (hasFailedVerification || (requiresCodeVerification && !hasPassedVerification)) {
+          throw new WorkspaceError(
+            `Cannot land run "${ws.run_id.slice(0, 8)}": verification has not passed. Pass --allow-unverified to override.`
+          );
+        }
+      }
+
+      if (!allowTampered && runRow?.requires_force_land === 1) {
         throw new WorkspaceError(
-          `verification config was modified; inspect with afh diff and pass --force`
+          `verification config was modified; inspect with afh diff and pass --allow-tampered (or --force)`
         );
       }
     }
@@ -239,11 +277,11 @@ export class WorkspaceManager {
       maxBuffer: 50 * 1024 * 1024,
     });
 
-    if (!options.force) {
+    if (!allowSecrets) {
       const secretFindings = scanChangesForSecrets(allFiles, patch);
       if (secretFindings.length > 0) {
         throw new WorkspaceError(
-          `Blocked landing due to potential secret(s): ${secretFindings.join(', ')}. Inspect with "afh diff" or pass --force to override.`
+          `Blocked landing due to potential secret(s): ${secretFindings.join(', ')}. Inspect with "afh diff" or pass --allow-secrets to override.`
         );
       }
     }

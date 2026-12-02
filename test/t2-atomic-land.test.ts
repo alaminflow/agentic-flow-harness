@@ -21,6 +21,14 @@ function initGitRepo(dir: string): void {
   execFileSync('git', ['commit', '-m', 'init'], { cwd: dir });
 }
 
+function markRunVerified(db: ReturnType<typeof openDatabase>, taskId: string, runId: string): void {
+  db.prepare(`UPDATE runs SET status = 'completed' WHERE id = ?`).run(runId);
+  db.prepare(
+    `INSERT INTO verifications (id, task_id, run_id, profile_name, status, summary, evidence_json)
+     VALUES (?, ?, ?, 'test', 'passed', 'ok', '[]')`
+  ).run(`ver-${runId}`, taskId, runId);
+}
+
 describe('T2: Atomic landing (cherry-pick), persist land SHA, afh undo', () => {
   it('aborts cleanly on conflict leaving main repo byte-identical', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'afh-t2-conflict-'));
@@ -36,6 +44,7 @@ describe('T2: Atomic landing (cherry-pick), persist land SHA, afh undo', () => {
       const proj = repos.projects.create({ name: 'T2Conflict', rootPath: repoDir });
       const task = repos.tasks.create({ projectId: proj.id, title: 'T2', description: 'D', type: 'feature' });
       const run = repos.runs.create(task.id, 'mock');
+      markRunVerified(db, task.id, run.id);
 
       const wsMgr = new WorkspaceManager(db, wtBase);
       const ws = await wsMgr.createWorktree(proj.id, repoDir, 'afh/conflict-test', run.id);
@@ -82,6 +91,7 @@ describe('T2: Atomic landing (cherry-pick), persist land SHA, afh undo', () => {
       const proj = repos.projects.create({ name: 'T2Undo', rootPath: repoDir });
       const task = repos.tasks.create({ projectId: proj.id, title: 'Add feature', description: 'D', type: 'feature' });
       const run = repos.runs.create(task.id, 'mock');
+      markRunVerified(db, task.id, run.id);
 
       const wsMgr = new WorkspaceManager(db, wtBase);
       const ws = await wsMgr.createWorktree(proj.id, repoDir, 'afh/undo-test', run.id);
@@ -125,6 +135,7 @@ describe('T2: Atomic landing (cherry-pick), persist land SHA, afh undo', () => {
       const proj = repos.projects.create({ name: 'T2NoCommit', rootPath: repoDir });
       const task = repos.tasks.create({ projectId: proj.id, title: 'Staged only', description: 'D', type: 'feature' });
       const run = repos.runs.create(task.id, 'mock');
+      markRunVerified(db, task.id, run.id);
 
       const headBefore = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoDir, encoding: 'utf8' }).trim();
       const wsMgr = new WorkspaceManager(db, wtBase);
@@ -141,6 +152,51 @@ describe('T2: Atomic landing (cherry-pick), persist land SHA, afh undo', () => {
       const staged = execFileSync('git', ['diff', '--cached', '--name-only'], { cwd: repoDir, encoding: 'utf8' }).trim();
       assert.equal(staged, 'newfile.txt');
       assert.equal(wsMgr.getById(ws.id)?.land_commit_sha, null);
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses to land failed or unverified runs unless allowUnverified is passed, and keeps split flags independent', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'afh-t2-gate-'));
+    const repoDir = path.join(tmpDir, 'repo');
+    const wtBase = path.join(tmpDir, 'wt');
+    fs.mkdirSync(repoDir);
+    initGitRepo(repoDir);
+
+    const db = openDatabase(':memory:');
+    try {
+      runMigrations(db);
+      const repos = createRepositories(db);
+      const proj = repos.projects.create({ name: 'T2Gate', rootPath: repoDir });
+      const task = repos.tasks.create({ projectId: proj.id, title: 'Failed run', description: 'D', type: 'feature' });
+      const run = repos.runs.create(task.id, 'mock');
+      repos.runs.updateStatus(run.id, 'failed', 'verification failed');
+
+      const wsMgr = new WorkspaceManager(db, wtBase);
+      const ws = await wsMgr.createWorktree(proj.id, repoDir, 'afh/failed-gate', run.id);
+      fs.writeFileSync(path.join(ws.path, 'bad.txt'), 'token=sk-ant-secret1234567890abcdef\n', 'utf8');
+
+      // 1. Refuses failed run by default
+      await assert.rejects(
+        () => wsMgr.landWorktree(ws.id, repoDir, { commitMessage: 'should fail' }),
+        (err: unknown) => err instanceof WorkspaceError && err.message.includes('--allow-unverified')
+      );
+
+      // 2. allowUnverified alone still runs secret scan (split gates are independent)
+      await assert.rejects(
+        () => wsMgr.landWorktree(ws.id, repoDir, { allowUnverified: true, commitMessage: 'should still fail' }),
+        (err: unknown) => err instanceof WorkspaceError && err.message.includes('--allow-secrets')
+      );
+
+      // 3. Both allowUnverified + allowSecrets succeeds
+      const res = await wsMgr.landWorktree(ws.id, repoDir, {
+        allowUnverified: true,
+        allowSecrets: true,
+        commitMessage: 'override both',
+      });
+      assert.equal(res.applied, true);
     } finally {
       db.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });

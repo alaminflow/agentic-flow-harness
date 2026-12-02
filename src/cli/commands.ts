@@ -502,10 +502,26 @@ export async function handleWorkspaceOp(
 
   if (op === 'land') {
     const force = getBoolFlag(ctx.args.flags, 'force');
+    const allowDirty = getBoolFlag(ctx.args.flags, 'allow-dirty');
+    const allowTampered = getBoolFlag(ctx.args.flags, 'allow-tampered');
+    const allowSecrets = getBoolFlag(ctx.args.flags, 'allow-secrets');
+    const allowUnverified = getBoolFlag(ctx.args.flags, 'allow-unverified');
+    if (force && !ctx.json) {
+      process.stderr.write(
+        'Warning: --force bypasses dirty-tree, unverified-run, tampered-config, and secret-scan gates.\n'
+      );
+    }
     const commit = getBoolFlag(ctx.args.flags, 'commit');
     const task = createRepositories(ctx.db).tasks.findById(run.task_id);
     const commitMessage = commit ? `feat(afh): ${task?.title ?? run.id.slice(0, 8)}` : undefined;
-    const res = await wsMgr.landWorktree(ws.id, proj.root_path, { force, commitMessage });
+    const res = await wsMgr.landWorktree(ws.id, proj.root_path, {
+      force,
+      allowDirty,
+      allowTampered,
+      allowSecrets,
+      allowUnverified,
+      commitMessage,
+    });
     if (ctx.json) outJson(res);
     else {
       process.stdout.write(`${res.message}\n`);
