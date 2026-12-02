@@ -26,6 +26,7 @@ export interface ProjectConfigFile {
   workspaceSetup?: WorkspaceSetupConfig;
   modelRouting?: Record<string, string>;
   extraEnvKeys?: string[];
+  worktreeBaseDir?: string;
 }
 
 export interface GlobalConfigFile extends ProjectConfigFile {
@@ -50,6 +51,7 @@ export interface AfhConfig {
   workspaceSetup?: WorkspaceSetupConfig;
   modelRouting?: Record<string, string>;
   extraEnvKeys: string[];
+  worktreeBaseDir: string;
   uiPort: number;
 }
 
@@ -184,6 +186,12 @@ export function loadConfig(
     ...(projectCfg.extraEnvKeys ?? []),
   ];
 
+  const worktreeBaseDir =
+    env.AFH_WORKTREE_DIR?.trim() ||
+    projectCfg.worktreeBaseDir ||
+    globalCfg.worktreeBaseDir ||
+    path.join(homeDir, 'worktrees');
+
   const uiPort = Number(env.AFH_UI_PORT || globalCfg.uiPort || 4310);
 
   return {
@@ -202,6 +210,7 @@ export function loadConfig(
     ...(workspaceSetup ? { workspaceSetup } : {}),
     ...(Object.keys(modelRouting).length > 0 ? { modelRouting } : {}),
     extraEnvKeys,
+    worktreeBaseDir,
     uiPort,
   };
 }

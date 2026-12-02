@@ -120,12 +120,18 @@ export class WorkspaceManager {
       { cwd: repoPath }
     );
 
-    this.db
-      .prepare(
-        `INSERT INTO workspaces (id, project_id, run_id, path, branch_name, base_commit, status)
-         VALUES (?, ?, ?, ?, ?, ?, 'active')`
-      )
-      .run(id, projectId, runId ?? null, worktreePath, branchName, baseCommit);
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO workspaces (id, project_id, run_id, path, branch_name, base_commit, status)
+           VALUES (?, ?, ?, ?, ?, ?, 'active')`
+        )
+        .run(id, projectId, runId ?? null, worktreePath, branchName, baseCommit);
+    } catch (err) {
+      await execFileAsync('git', ['worktree', 'remove', '--force', worktreePath], { cwd: repoPath }).catch(() => {});
+      await execFileAsync('git', ['branch', '-D', branchName], { cwd: repoPath }).catch(() => {});
+      throw err;
+    }
 
     return this.getById(id)!;
   }
@@ -300,6 +306,8 @@ export class WorkspaceManager {
 
       const { stdout: wtShaOut } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: ws.path });
       const worktreeCommitSha = wtShaOut.trim();
+      const { stdout: headBeforeOut } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: repoPath });
+      const headBefore = headBeforeOut.trim();
 
       try {
         await execFileAsync('git', ['cherry-pick', '-x', worktreeCommitSha], { cwd: repoPath });
@@ -319,6 +327,8 @@ export class WorkspaceManager {
           // Ignore diff error
         }
         await execFileAsync('git', ['cherry-pick', '--abort'], { cwd: repoPath }).catch(() => {});
+        // Roll back the temporary worktree commit so diff/retry still see the changes (E1)
+        await execFileAsync('git', ['reset', '--soft', 'HEAD~1'], { cwd: ws.path }).catch(() => {});
         const detail =
           conflicted.length > 0
             ? `conflicted file(s): ${conflicted.join(', ')}`
@@ -336,6 +346,10 @@ export class WorkspaceManager {
           .prepare(`UPDATE workspaces SET land_commit_sha = ? WHERE id = ?`)
           .run(commitSha, workspaceId);
       } else {
+        const { stdout: parentOut } = await execFileAsync('git', ['rev-parse', 'HEAD~1'], { cwd: repoPath }).catch(() => ({ stdout: '' }));
+        if (parentOut.trim() !== headBefore) {
+          throw new WorkspaceError('Target repository HEAD moved concurrently during non-commit land; aborting reset.');
+        }
         await execFileAsync('git', ['reset', '--soft', 'HEAD~1'], { cwd: repoPath });
       }
 
@@ -365,7 +379,14 @@ export class WorkspaceManager {
   }
 
   async undoCommit(commitSha: string, repoPath: string): Promise<string> {
-    await execFileAsync('git', ['revert', '--no-edit', commitSha], { cwd: repoPath });
+    try {
+      await execFileAsync('git', ['revert', '--no-edit', commitSha], { cwd: repoPath });
+    } catch (err) {
+      await execFileAsync('git', ['revert', '--abort'], { cwd: repoPath }).catch(() => {});
+      throw new WorkspaceError(
+        `Failed to revert commit "${commitSha.slice(0, 8)}": ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
     const { stdout } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: repoPath });
     return stdout.trim();
   }

@@ -71,6 +71,11 @@ describe('T2: Atomic landing (cherry-pick), persist land SHA, afh undo', () => {
       assert.equal(headAfter, headBefore);
       assert.equal(statusAfter, '');
       assert.equal(contentAfter, contentBefore);
+
+      // E1: Failed land must roll back its temporary worktree commit so diff & retry remain intact
+      const remainingDiff = await wsMgr.getDiff(ws.id);
+      assert.ok(remainingDiff.includes('worktree line 1'));
+      assert.equal(wsMgr.getById(ws.id)?.status, 'active');
     } finally {
       db.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });

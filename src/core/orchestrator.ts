@@ -239,7 +239,10 @@ export class Orchestrator {
     }
     const claimedTask = this.taskEngine.getTask(task.id) ?? { ...task, status: 'running' as const };
 
-    const wsMgr = new WorkspaceManager(this.db, overrides?.worktreeBaseDir);
+    const cfgForResume = loadConfig(process.env, project.root_path);
+    const resumeHomeDir = overrides?.homeDir ?? cfgForResume.homeDir;
+    const resumeWtBase = overrides?.worktreeBaseDir ?? cfgForResume.worktreeBaseDir ?? path.join(resumeHomeDir, 'worktrees');
+    const wsMgr = new WorkspaceManager(this.db, resumeWtBase);
     const existingWs = wsMgr.getByRunId(runId);
 
     const lastCheckpoint = this.db
@@ -324,7 +327,8 @@ export class Orchestrator {
       wfReg.getWorkflow(resolvedWorkflowName) ??
       wfReg.listWorkflows().find((w) => w.taskType === task.type);
 
-    const wsMgr = new WorkspaceManager(this.db, options.worktreeBaseDir);
+    const worktreeBaseDir = options.worktreeBaseDir ?? cfg.worktreeBaseDir ?? path.join(homeDir, 'worktrees');
+    const wsMgr = new WorkspaceManager(this.db, worktreeBaseDir);
     let workspaceId = existingWorkspaceId;
     let workingDir = project.root_path;
 

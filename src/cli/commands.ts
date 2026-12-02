@@ -481,7 +481,7 @@ export async function handleWorkspaceOp(
     return 2;
   }
   const run = findRunByIdOrPrefix(ctx.db, rawRunId);
-  const wsMgr = new WorkspaceManager(ctx.db);
+  const wsMgr = new WorkspaceManager(ctx.db, ctx.config.worktreeBaseDir);
   const ws = wsMgr.getByRunId(run.id);
   if (!ws) {
     process.stderr.write(`No worktree workspace found for run ${run.id.slice(0, 8)}.\n`);
@@ -546,7 +546,7 @@ export async function handleUndo(ctx: CliContext): Promise<number> {
   }
 
   const run = findRunByIdOrPrefix(ctx.db, rawRunId);
-  const wsMgr = new WorkspaceManager(ctx.db);
+  const wsMgr = new WorkspaceManager(ctx.db, ctx.config.worktreeBaseDir);
   const ws = wsMgr.getByRunId(run.id);
   if (!ws) {
     process.stderr.write(`No worktree workspace found for run ${run.id.slice(0, 8)}.\n`);
@@ -878,7 +878,7 @@ export async function handleAuto(ctx: CliContext, adapterOverride?: AgentAdapter
   const adapter = adapterOverride ?? new AdapterRegistry().get(adapterName);
   const taskEngine = new TaskEngine(ctx.db);
   const orchestrator = new Orchestrator(ctx.db);
-  const wsMgr = new WorkspaceManager(ctx.db);
+  const wsMgr = new WorkspaceManager(ctx.db, ctx.config.worktreeBaseDir);
   const repos = createRepositories(ctx.db);
 
   const ac = new AbortController();
