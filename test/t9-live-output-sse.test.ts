@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { MockAgentAdapter } from '../src/adapters/mock-adapter.js';
 import type { AgentAdapter, AgentExecutionRequest, AgentExecutionResult, AgentSession, RuntimeCapabilities } from '../src/adapters/types.js';
 import { Orchestrator } from '../src/core/orchestrator.js';
 import { TaskEngine } from '../src/core/task-engine.js';
@@ -110,6 +111,43 @@ describe('T9: Live agent output, SSE reconnect, UI stop fix', () => {
       } finally {
         server.close();
       }
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('redacts secrets from agent output before persisting run.output events', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'afh-t9-redact-'));
+    const db = openDatabase(':memory:');
+    try {
+      runMigrations(db);
+      const repos = createRepositories(db);
+      const proj = repos.projects.create({ name: 'T9Redact', rootPath: tmpDir });
+      const task = new TaskEngine(db).createTask({ projectId: proj.id, title: 'Redact', description: 'D', type: 'feature' });
+
+      const fakeSecret = 'sk-ant-secret1234567890abcdef';
+      const res = await new Orchestrator(db).runTask({
+        taskId: task.id,
+        homeDir: tmpDir,
+        adapter: new MockAgentAdapter(async (req) => {
+          req.onOutput?.(`token=${fakeSecret}\n`);
+          return { output: 'done', exitCode: 0 };
+        }),
+        verificationProfile: {
+          name: 'node-check',
+          checks: [{ name: 'ok', command: process.execPath, args: ['-e', 'process.exit(0)'] }],
+        },
+      });
+      assert.equal(res.status, 'completed');
+
+      const outEvents = repos.events
+        .listByTask(task.id)
+        .filter((e) => e.run_id === res.runId && e.event_type === 'run.output');
+      assert.ok(outEvents.length >= 1);
+      const combined = outEvents.map((e) => (JSON.parse(e.payload_json) as { chunk: string }).chunk).join('');
+      assert.equal(combined.includes(fakeSecret), false);
+      assert.ok(combined.includes('[REDACTED]'));
     } finally {
       db.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });

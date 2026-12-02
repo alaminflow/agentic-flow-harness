@@ -101,6 +101,7 @@ import { retrieveContext } from './context-engine.js';
 import { MemoryStore } from './memory-store.js';
 import { buildExecutionPrompt } from './prompt-builder.js';
 import type { ProjectProfile } from './project-registry.js';
+import { redactSecrets } from './redact.js';
 import { RunReporter } from './reporter.js';
 import { TaskEngine } from './task-engine.js';
 import { WorkspaceManager } from './workspace-manager.js';
@@ -422,7 +423,7 @@ export class Orchestrator {
       let outputTimer: NodeJS.Timeout | undefined;
       const flushOutput = () => {
         if (!outputBuffer) return;
-        const chunk = outputBuffer;
+        const chunk = redactSecrets(outputBuffer);
         outputBuffer = '';
         try {
           this.repos.events.append('run.output', { chunk }, { taskId: task.id, runId: run.id });
