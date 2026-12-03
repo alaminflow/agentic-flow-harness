@@ -27,13 +27,14 @@ describe('Milestone 2: Runtime Adapters & Session Persistence', () => {
     );
 
     const agy = new AntigravityAdapter();
+    const headlessPermissions = '{"permissions":{"allow":["command(*)","read_file(*)"]}}';
     assert.deepEqual(
       agy.buildArgs({ sessionId: 's3', prompt: 'fix bug', workingDirectory: '/tmp', model: 'gemini-pro', externalSessionId: 'conv-3' }),
-      ['-p', 'fix bug', '--output-format', 'json', '--mode', 'accept-edits', '--model', 'gemini-pro', '--conversation', 'conv-3']
+      ['-p', 'fix bug', '--output-format', 'json', '--mode', 'accept-edits', '--settings', headlessPermissions, '--model', 'gemini-pro', '--conversation', 'conv-3']
     );
     assert.deepEqual(
       agy.buildArgs({ sessionId: 's4', prompt: 'fix bug', workingDirectory: '/tmp', isolatedWorkspace: true }),
-      ['-p', 'fix bug', '--output-format', 'json', '--mode', 'accept-edits']
+      ['-p', 'fix bug', '--output-format', 'json', '--mode', 'accept-edits', '--settings', headlessPermissions]
     );
     assert.deepEqual(
       agy.buildArgs({ sessionId: 's5', prompt: 'fix bug', workingDirectory: '/tmp', isolatedWorkspace: true, allowSkipPermissions: true }),

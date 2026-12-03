@@ -87,6 +87,9 @@ console.log(JSON.stringify({ conversation_id: 'conv_m11', status: 'SUCCESS', res
       await execFileAsync('git', ['commit', '-m', 'init'], { cwd: repoDir });
 
       await run(['init', '--json']);
+      if (!fs.existsSync(path.join(repoDir, '.gitignore'))) {
+        fs.writeFileSync(path.join(repoDir, '.gitignore'), 'node_modules/\n');
+      }
       fs.writeFileSync(
         path.join(repoDir, '.afh', 'config.json'),
         JSON.stringify({ verificationChecks: [{ name: 'ok', command: process.execPath, args: ['-e', 'process.exit(0)'] }] }),

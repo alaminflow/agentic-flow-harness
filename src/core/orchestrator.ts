@@ -6,6 +6,142 @@ import type { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
+
+/** Parses JSONC (comments + trailing commas) without corrupting glob strings. */
+function parseJsonc(raw: string): Record<string, unknown> {
+  let withoutComments = '';
+  let inString = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    const next = raw[i + 1];
+    if (inLineComment) {
+      if (ch === '\n') {
+        inLineComment = false;
+        withoutComments += ch;
+      }
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        i++;
+      }
+      continue;
+    }
+    if (inString) {
+      withoutComments += ch;
+      if (ch === '\\') {
+        withoutComments += next ?? '';
+        i++;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      withoutComments += ch;
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      inLineComment = true;
+      i++;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      i++;
+      continue;
+    }
+    withoutComments += ch;
+  }
+
+  let cleaned = '';
+  inString = false;
+  for (let i = 0; i < withoutComments.length; i++) {
+    const ch = withoutComments[i];
+    if (inString) {
+      cleaned += ch;
+      if (ch === '\\') {
+        cleaned += withoutComments[i + 1] ?? '';
+        i++;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      cleaned += ch;
+      continue;
+    }
+    if (ch === ',') {
+      let lookahead = i + 1;
+      while (lookahead < withoutComments.length && /\s/.test(withoutComments[lookahead] ?? '')) {
+        lookahead++;
+      }
+      const following = withoutComments[lookahead];
+      if (following === '}' || following === ']') continue;
+    }
+    cleaned += ch;
+  }
+
+  return JSON.parse(cleaned) as Record<string, unknown>;
+}
+
+const TSCONFIG_STRICT_FLAGS = [
+  'strict',
+  'noImplicitAny',
+  'strictNullChecks',
+  'strictFunctionTypes',
+  'strictBindCallApply',
+  'strictPropertyInitialization',
+  'noImplicitThis',
+  'alwaysStrict',
+  'strictBuiltinIteratorReturn',
+  'noUncheckedIndexedAccess',
+  'exactOptionalPropertyTypes',
+  'noImplicitOverride',
+  'useUnknownInCatchVariables',
+  'noPropertyAccessFromIndexSignature',
+];
+
+/**
+ * Returns true when a tsconfig.json change weakens type safety or narrows the
+ * files that typechecking covers. Build tools (Next.js, etc.) freely reformat
+ * tsconfig.json and add benign options such as `allowJs`, which must not be
+ * reported as verification tampering.
+ */
+export function isTsconfigTampered(baseRaw: string | undefined, currentRaw: string): boolean {
+  const current = (() => {
+    try {
+      return parseJsonc(currentRaw);
+    } catch {
+      return undefined;
+    }
+  })();
+  if (!current) return true;
+  if (baseRaw === undefined) return true;
+  let base: Record<string, unknown>;
+  try {
+    base = parseJsonc(baseRaw);
+  } catch {
+    return true;
+  }
+  const baseCo = (base.compilerOptions ?? {}) as Record<string, unknown>;
+  const curCo = (current.compilerOptions ?? {}) as Record<string, unknown>;
+  for (const flag of TSCONFIG_STRICT_FLAGS) {
+    if (baseCo[flag] === true && curCo[flag] !== true) return true;
+  }
+  if (baseCo.strict === true && curCo.strict !== true) return true;
+  const normalise = (value: unknown): string => (Array.isArray(value) ? JSON.stringify(value) : '');
+  if (normalise(base.include) !== normalise(current.include)) return true;
+  if (normalise(base.exclude) !== normalise(current.exclude)) return true;
+  return false;
+}
+
 const NON_CODE_TASK_TYPES = new Set(['documentation', 'research', 'analysis', 'code-review']);
 
 export function tokenizeCommand(input: string): string[] {
@@ -1062,6 +1198,21 @@ export class Orchestrator {
 
     for (const file of changedFiles) {
       if (criticalConfigRe.test(file)) {
+        if (file.endsWith('tsconfig.json')) {
+          const baseRef = ws.base_commit ?? 'HEAD';
+          try {
+            const { stdout: baseRaw } = await execFileAsync(
+              'git',
+              ['show', `${baseRef}:${file}`],
+              { cwd: ws.path }
+            );
+            const curRaw = fs.readFileSync(path.join(ws.path, file), 'utf8');
+            if (isTsconfigTampered(baseRaw, curRaw)) tampered.add(file);
+          } catch {
+            tampered.add(file);
+          }
+          continue;
+        }
         tampered.add(file);
         continue;
       }

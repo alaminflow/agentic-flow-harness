@@ -56,4 +56,33 @@ describe('T13: Unified secret patterns', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+ it('does not flag placeholder credentials in test fixtures but still catches real tokens (false-positive regression)', () => {
+    const patch = [
+      '+++ b/test/auth.test.ts',
+      "+  const input = { email: 'a@b.co', password: 'strong-password-123' };",
+      '+++ b/src/config.ts',
+      '+const token = "ghp_1234567890abcdefghijklmnopqrstuvwxyz";',
+    ].join('\n');
+    const findings = scanChangesForSecrets(['test/auth.test.ts', 'src/config.ts'], patch);
+    assert.ok(!findings.includes('Generic secret assignment'), 'fixture password must not block landing');
+    assert.ok(findings.some((f) => f.includes('GitHub token')), 'real token still flagged');
+
+    const placeholder = scanChangesForSecrets(
+      ['src/demo.ts'],
+      '+++ b/src/demo.ts\n+const password = "example-password-123";'
+    );
+    assert.equal(placeholder.includes('Generic secret assignment'), false);
+
+    const real = scanChangesForSecrets(
+      ['src/config.ts'],
+      '+++ b/src/config.ts\n+const API_KEY = "s3cr3t-pr0d-value-0987";'
+    );
+    assert.ok(real.includes('Generic secret assignment'));
+
+    const constantRef = scanChangesForSecrets(
+      ['lib/db.ts'],
+      '+++ b/lib/db.ts\n+  password: DEFAULT_ADMIN_PASSWORD,'
+    );
+    assert.equal(constantRef.includes('Generic secret assignment'), false, 'constant reference is not a secret');
+  });
 });

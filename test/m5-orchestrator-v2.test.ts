@@ -45,6 +45,9 @@ describe('Milestone 5: Orchestrator v2 (plan, worktree run, resume, report)', ()
       runMigrations(db);
       const { project } = new ProjectRegistry(db).initProject(repoDir, { name: 'Demo' });
       trustRepoConfig(homeDir, repoDir);
+      if (!fs.existsSync(path.join(repoDir, '.gitignore'))) {
+        fs.writeFileSync(path.join(repoDir, '.gitignore'), 'node_modules/\n');
+      }
       await execFileAsync('git', ['add', '.gitignore'], { cwd: repoDir });
       await execFileAsync('git', ['commit', '-m', 'chore: ignore .afh'], { cwd: repoDir });
       const taskEngine = new TaskEngine(db);

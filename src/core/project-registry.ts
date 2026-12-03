@@ -236,10 +236,10 @@ export class ProjectRegistry {
     }
 
     const gitignorePath = path.join(project.root_path, '.gitignore');
-    if (profile.hasGit || fs.existsSync(gitignorePath)) {
-      const current = fs.existsSync(gitignorePath)
-        ? fs.readFileSync(gitignorePath, 'utf8')
-        : '';
+    // Only extend an existing .gitignore. Creating one would leave the repo
+    // dirty immediately after `afh init` and block `afh land` until committed.
+    if (fs.existsSync(gitignorePath)) {
+      const current = fs.readFileSync(gitignorePath, 'utf8');
       const lines = current.split(/\r?\n/).map((l) => l.trim());
       if (!lines.includes('.afh/') && !lines.includes('.afh')) {
         const prefix = current.length > 0 && !current.endsWith('\n') ? '\n' : '';

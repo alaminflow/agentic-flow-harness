@@ -25,6 +25,25 @@ export interface LandResult {
 const IGNORED_SEGMENT_RE = /(^|\/)(node_modules|dist|\.next|\.turbo|\.afh)(\/|$)/;
 const SECRET_FILE_RE = /(^|\/)\.env(\.[^/]+)?$/;
 const ALLOWED_ENV_RE = /(^|\/)\.env\.(example|sample|template)$/;
+const TEST_PATH_RE = /(\.(test|spec)\.[jt]sx?$)|(^|\/)(test|tests|__tests__|spec|specs)\//;
+// Obvious fixture values used by test suites must not block landing. High-confidence
+// token shapes (AWS, GitHub, private keys…) are still flagged everywhere.
+const PLACEHOLDER_VALUE_RE =
+  /(example|sample|dummy|placeholder|changeme|change-me|strong-password|weak-password|test-password|test-secret|not-a-real|redacted|your[-_]?password)/i;
+const GENERIC_SECRET_VALUE_RE =
+  /\b(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PASSWORD)\s*[:=]\s*['"]?([^'"\s,;)]+)/i;
+
+/** `password: DEFAULT_ADMIN_PASSWORD` references a constant — not a leaked value. */
+function isGenericSecretReference(content: string): boolean {
+  const match = GENERIC_SECRET_VALUE_RE.exec(content);
+  if (!match?.[1]) return false;
+  const value = match[1];
+  if (/^[A-Z][A-Z0-9_]*$/.test(value)) return true;
+  if (/^(process\.env|import\.meta\.env|env\.|config\.|os\.environ|System\.getenv|Deno\.env)/.test(value)) {
+    return true;
+  }
+  return value.startsWith('${') || value.startsWith('<');
+}
 
 export function scanChangesForSecrets(files: string[], patch: string, wsPath?: string): string[] {
   const findings: string[] = [];
@@ -33,13 +52,30 @@ export function scanChangesForSecrets(files: string[], patch: string, wsPath?: s
       findings.push(`Sensitive env file "${file}"`);
     }
   }
+  let currentFile: string | undefined;
   for (const line of patch.split('\n')) {
+    if (line.startsWith('+++ b/')) {
+      currentFile = line.slice(6);
+      continue;
+    }
+    if (line.startsWith('+++ ')) {
+      currentFile = undefined;
+      continue;
+    }
     if (!line.startsWith('+') || line.startsWith('+++')) continue;
     const content = line.slice(1);
+    const inTestFile = currentFile !== undefined && TEST_PATH_RE.test(currentFile);
     for (const { label, re } of SECRET_PATTERNS) {
-      if (re.test(content)) {
-        findings.push(label);
+      if (!re.test(content)) continue;
+      if (
+        label === 'Generic secret assignment' &&
+        (inTestFile ||
+          PLACEHOLDER_VALUE_RE.test(content) ||
+          isGenericSecretReference(content))
+      ) {
+        continue;
       }
+      findings.push(label);
     }
   }
   if (wsPath && (patch.includes('GIT binary patch') || patch.includes('Binary files '))) {
@@ -86,8 +122,22 @@ export class WorkspaceManager {
     if (!fs.existsSync(path.join(repoPath, '.git'))) {
       return false;
     }
-    const { stdout } = await execFileAsync('git', ['status', '--porcelain'], { cwd: repoPath });
-    return stdout.trim().length > 0;
+    // The harness-managed .afh/ directory is intentionally untracked (and often
+    // gitignored); it must not block landing. Every other tracked or untracked
+    // change still does, and path collisions fail the cherry-pick atomically.
+    const { stdout } = await execFileAsync(
+      'git',
+      ['status', '--porcelain', '--untracked-files=all'],
+      { cwd: repoPath }
+    );
+    return stdout
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .some((line) => {
+        const file = line.slice(3).trim();
+        return file !== '' && file !== '.afh' && !file.startsWith('.afh/');
+      });
   }
 
   getById(workspaceId: string): WorkspaceRecord | undefined {
@@ -245,7 +295,7 @@ export class WorkspaceManager {
 
     if (!allowDirty && (await this.hasUncommittedChanges(repoPath))) {
       throw new WorkspaceError(
-        `Target repository "${repoPath}" has uncommitted changes. Commit or stash them before landing (or pass --allow-dirty).`
+        `Target repository "${repoPath}" has uncommitted tracked changes. Commit or stash them before landing (or pass --allow-dirty).`
       );
     }
 

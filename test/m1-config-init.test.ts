@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -96,6 +97,24 @@ describe('Milestone 1: Layered config, redaction & full-stack profiling', () => 
 
       const init2 = registry.initProject(tmpDir, { name: 'my-fullstack' });
       assert.equal(init2.createdConfig, false);
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+ it('does not create a .gitignore on init (keeps landing unblocked, R2)', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'afh-m1-gitignore-'));
+    const db = openDatabase(':memory:');
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: tmpDir });
+      runMigrations(db);
+      const registry = new ProjectRegistry(db);
+      registry.initProject(tmpDir, { name: 'no-gitignore' });
+      assert.equal(fs.existsSync(path.join(tmpDir, '.gitignore')), false);
+
+      fs.writeFileSync(path.join(tmpDir, '.gitignore'), 'node_modules/\n');
+      registry.initProject(tmpDir, { name: 'with-gitignore' });
+      assert.ok(fs.readFileSync(path.join(tmpDir, '.gitignore'), 'utf8').includes('.afh/'));
     } finally {
       db.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });

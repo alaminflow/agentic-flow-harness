@@ -48,7 +48,7 @@ describe('T6: Read-only reviewer', () => {
     const agy = new AntigravityAdapter();
     assert.deepEqual(
       agy.buildArgs({ sessionId: 's2', prompt: 'review', workingDirectory: '/tmp', readOnly: true, isolatedWorkspace: true }),
-      ['-p', 'review', '--output-format', 'json', '--mode', 'plan']
+      ['-p', 'review', '--output-format', 'json', '--mode', 'plan', '--settings', '{"permissions":{"allow":["command(*)","read_file(*)"]}}']
     );
 
     const parsed = parseArgs(['run', '--review', 'abc123']);

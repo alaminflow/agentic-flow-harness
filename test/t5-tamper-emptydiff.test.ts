@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AgentAdapter, AgentExecutionRequest, AgentExecutionResult, AgentSession, RuntimeCapabilities } from '../src/adapters/types.js';
-import { Orchestrator } from '../src/core/orchestrator.js';
+import { isTsconfigTampered, Orchestrator } from '../src/core/orchestrator.js';
 import { TaskEngine } from '../src/core/task-engine.js';
 import { WorkspaceError, WorkspaceManager } from '../src/core/workspace-manager.js';
 import { openDatabase } from '../src/db/connection.js';
@@ -234,5 +234,50 @@ describe('T5: Tamper detection & unconditional empty-diff failure', () => {
       db.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+ it('treats build-tool tsconfig rewrites as benign but flags weakened type safety (Next.js regression)', () => {
+    const base = JSON.stringify({
+      compilerOptions: { strict: true, noUncheckedIndexedAccess: true, noEmit: true, jsx: 'preserve' },
+      include: ['next-env.d.ts', '**/*.ts', '**/*.tsx'],
+      exclude: ['node_modules'],
+    });
+    // Next.js reformats the file and adds allowJs on first build.
+    const reformatted = JSON.stringify(
+      {
+        compilerOptions: {
+          strict: true,
+          noUncheckedIndexedAccess: true,
+          noEmit: true,
+          jsx: 'preserve',
+          allowJs: true,
+        },
+        include: ['next-env.d.ts', '**/*.ts', '**/*.tsx'],
+        exclude: ['node_modules'],
+      },
+      null,
+      2
+    );
+    assert.equal(isTsconfigTampered(base, reformatted), false);
+    assert.equal(
+      isTsconfigTampered(base, base.replace('"strict":true', '"strict":false')),
+      true,
+      'disabling strict must be flagged'
+    );
+    assert.equal(
+      isTsconfigTampered(base, base.replace(',"noUncheckedIndexedAccess":true', '')),
+      true,
+      'removing a strict-family flag must be flagged'
+    );
+    assert.equal(
+      isTsconfigTampered(base, base.replace('"**/*.tsx"', '"app/**/*.tsx"')),
+      true,
+      'narrowing the include list must be flagged'
+    );
+    assert.equal(isTsconfigTampered(undefined, base), true, 'new tsconfig is untrusted');
+    assert.equal(isTsconfigTampered(base, '{ not json'), true, 'unparsable tsconfig fails closed');
+    assert.equal(
+      isTsconfigTampered(base, base.replace('"strict":true', '"strict":false')).valueOf(),
+      true
+    );
   });
 });

@@ -23,3 +23,9 @@ logs/
 .DS_Store
 .vscode/
 .idea/
+
+# Local benchmark/revalidation workspace (not shipped)
+.bench/
+
+# Local audit/repro scratch artifacts
+.audit/

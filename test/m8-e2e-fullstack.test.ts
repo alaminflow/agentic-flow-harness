@@ -79,6 +79,9 @@ if (count === 1) {
       await execFileAsync('git', ['commit', '-m', 'initial fullstack repo'], { cwd: repoDir });
 
       // 1. Initialize project & commit .gitignore
+      if (!fs.existsSync(path.join(repoDir, '.gitignore'))) {
+        fs.writeFileSync(path.join(repoDir, '.gitignore'), 'node_modules/\n');
+      }
       const initRes = JSON.parse((await run(['init', '--json'])).stdout);
       assert.ok(initRes.profile.frameworks.includes('react'));
       assert.ok(initRes.profile.frameworks.includes('express'));

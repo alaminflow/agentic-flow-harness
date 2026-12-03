@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.1 — real-world build revalidation
+### Fixed (found while building a production Next.js storefront through AFH)
+- **R1 — Headless `agy` could not execute tools:** `--mode accept-edits` silently auto-denies `command` and `read_file` in print mode, so every real coding task failed. `AntigravityAdapter` now adds a per-session `--settings` allow-list (`command(*)`, `read_file(*)`) for non-review runs. `--dangerously-skip-permissions` remains gated behind `agentPermissions: "skip"`.
+- **R2 — `afh land` blocked on untracked init artifacts:** the dirty-tree check counted untracked files, including `.afh/` and the `.gitignore` that `afh init` created, so landing failed immediately after initialisation. The check now ignores only `.afh/`, still blocks other tracked/untracked changes, and `afh init` no longer creates a `.gitignore` when the repo has none.
+- **R3 — Next.js build rewrites tripped tamper detection:** `next build` reformats `tsconfig.json` and adds `allowJs`, which was reported as verification tampering. Tamper detection now parses JSONC and compares semantics: strict-family flags, `include`, and `exclude` are enforced, while benign build-tool rewrites pass. Added a regression test.
+- **R4 — Secret scanner false positives blocked landing:** placeholder passwords in test fixtures and constant references such as `password: DEFAULT_ADMIN_PASSWORD` were flagged as leaked secrets. Generic-assignment findings are now allow-listed for test paths, obvious fixture values, and constant/env references; high-confidence token shapes are still flagged everywhere. Added regression tests.
+- **R6 — Read-only review gate was unusable with real `agy`:** the reviewer ran `--mode plan` without the headless allow-rule, so `command(Bash)` was auto-denied, the reviewer produced no `REVIEW_APPROVED`, and every `--review` run failed after retries. Review sessions now receive the same `command(*)`/`read_file(*)` allow-list; `--mode plan` still blocks edits and the orchestrator still fails closed if the worktree changes during review.
+- **R5 — Land failure destroyed verified work:** when `afh auto --land` could not land a completed run, it marked the run and task failed. Landing failures now keep the task/run completed, emit a `land.failed` event, stop the queue with `land_failed`, and print the exact `afh land <runId>` remediation command.
+
 ## 0.2.0
 ### Security & Reliability (P0)
 - **T1 — Crash-safe runs:** Atomic CAS `TaskEngine.claimForRun`, `executeLoop` crash recovery (`run.crashed` event), 15s run heartbeat (`runs.heartbeat_at`), `afh doctor --fix` stale-run/PID/worktree reconciliation, and `SIGTERM` handling.

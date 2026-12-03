@@ -624,7 +624,7 @@ export async function handleUndo(ctx: CliContext): Promise<number> {
   }
 
   if (await wsMgr.hasUncommittedChanges(proj.root_path)) {
-    process.stderr.write(`Target repository "${proj.root_path}" has uncommitted changes. Commit or stash them before running undo.\n`);
+    process.stderr.write(`Target repository "${proj.root_path}" has uncommitted tracked changes. Commit or stash them before running undo.\n`);
     return 1;
   }
 
@@ -1026,17 +1026,22 @@ export async function handleAuto(ctx: CliContext, adapterOverride?: AgentAdapter
               }
             } catch (err) {
               const msg = err instanceof Error ? err.message : String(err);
-              finalStatus = 'failed';
-              repos.runs.updateStatus(res.runId, 'failed', msg);
-              const cur = taskEngine.getTask(next.id);
-              if (cur && cur.status === 'completed') {
-                ctx.db.prepare(`UPDATE tasks SET status = 'failed', updated_at = datetime('now') WHERE id = ?`).run(next.id);
-              }
+              // The task itself is verified and completed; only landing failed.
+              // Keep the run/task completed so the user can fix the blocker and
+              // run `afh land <runId>` without redoing the agent work.
+              repos.events.append(
+                'land.failed',
+                { error: msg, runId: res.runId },
+                { taskId: next.id, runId: res.runId }
+              );
               stopped = true;
-              if (!stopReason.startsWith('task_failed:')) {
-                stopReason = `task_failed:${next.id.slice(0, 8)}`;
+              if (!stopReason.startsWith('task_failed:') && !stopReason.startsWith('land_failed:')) {
+                stopReason = `land_failed:${next.id.slice(0, 8)}`;
               }
-              process.stderr.write(`Land failed (${next.id.slice(0, 8)}): ${msg}\n`);
+              process.stderr.write(
+                `Land failed (${next.id.slice(0, 8)}): ${msg}\n` +
+                  `  Run ${res.runId.slice(0, 8)} stays completed. Fix the blocker, then: afh land ${res.runId} --commit\n`
+              );
               for (const lr of results.filter((r) => r.landed)) {
                 process.stderr.write(`  Undo: afh undo ${lr.runId.slice(0, 8)}\n`);
               }
@@ -1128,5 +1133,10 @@ export async function handleAuto(ctx: CliContext, adapterOverride?: AgentAdapter
     process.stdout.write(`\nAuto queue finished (${results.length} task(s), reason: ${stopReason}).\n`);
   }
 
-  return stopReason === 'blocked' || stopReason.startsWith('task_failed:') || postLandFailed ? 1 : 0;
+  return stopReason === 'blocked' ||
+    stopReason.startsWith('task_failed:') ||
+    stopReason.startsWith('land_failed:') ||
+    postLandFailed
+    ? 1
+    : 0;
 }

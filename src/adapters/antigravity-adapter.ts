@@ -139,12 +139,22 @@ export class AntigravityAdapter implements AgentAdapter {
 
   buildArgs(request: AgentExecutionRequest): string[] {
     const args = ['-p', request.prompt, '--output-format', 'json'];
+    // Headless print mode cannot prompt for tool confirmations. Without an
+    // allow-rule, `agy` silently auto-denies the shell (command/Bash) and
+    // out-of-workspace read_file tools, so coding tasks cannot build/test and
+    // the read-only review gate cannot run `git diff` at all. The same allow
+    // rule is therefore applied to review sessions too; edits stay blocked by
+    // `--mode plan`, and the orchestrator fails closed if the worktree changes
+    // during review.
+    const headlessSettings = JSON.stringify({
+      permissions: { allow: ['command(*)', 'read_file(*)'] },
+    });
     if (request.readOnly) {
-      args.push('--mode', 'plan');
+      args.push('--mode', 'plan', '--settings', headlessSettings);
     } else if (request.isolatedWorkspace && request.allowSkipPermissions) {
       args.push('--dangerously-skip-permissions');
     } else {
-      args.push('--mode', 'accept-edits');
+      args.push('--mode', 'accept-edits', '--settings', headlessSettings);
     }
     if (request.model) {
       args.push('--model', request.model);
