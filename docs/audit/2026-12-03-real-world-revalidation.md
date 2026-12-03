@@ -5,7 +5,7 @@
 auto --parallel 2 --land --commit → verify → report` — to build and land a full e-commerce site,
 fixing the harness whenever it blocked or lied about the work.
 **Target project:** `threadline` — a Next.js 15 / React 19 / TypeScript / SQLite clothing store,
-12 tasks, 12 landed commits, 74 project tests, production build green.
+13 tasks, 14 landed commits, 78 project tests, production build green.
 
 Companion documents: [audit](./2026-12-03-harness-audit.md), [remediation](./2026-12-03-harness-remediation.md)
 
@@ -110,3 +110,17 @@ afh ui --port 4399                                          # local dashboard sm
 - Threadline: 12 landed task commits, 74 project tests, typecheck + build green, post-land
   verification "All 3 verification check(s) passed", browser and API E2E fully green.
 - The site runs with `cd .bench/shop && npm run build && npm start` (port 3000 by default).
+
+## 6. Follow-up round (2026-12-04): admin product creation
+
+The user noticed the admin could not create products: the intake-decomposed admin task covered
+metrics, inventory and order status only. Handled the same way as the rest of the project — one new
+AFH task (`4e65a18f`), run by `agy`, verified (typecheck + 78 tests + build), then landed
+(commit `62b5571`) with post-land verification green.
+
+Delivered: `POST /api/admin/products` (401/403/400/409/201, draft support, transactional variant
+creation) and an accessible "Add product" dialog in the admin dashboard. Verified through the real
+UI (Playwright): button and dialog render, product is created, appears in the admin table and on the
+storefront; duplicate slug → 409, invalid payload → 400, draft hidden from the public catalogue.
+Test products created during verification were removed; the catalogue is back to 12 products.
+Screenshots: `09-add-product-dialog.png`, `10-admin-products.png`, `11-shop-new-product.png`.
