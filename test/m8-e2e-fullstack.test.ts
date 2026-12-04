@@ -54,6 +54,7 @@ if (count === 1) {
       PATH: `${binDir}:${process.env.PATH ?? ''}`,
       AFH_HOME: homeDir,
       AFH_DB_PATH: path.join(homeDir, 'afh.sqlite'),
+      AFH_OPENCODE_MODE: 'cli',
     };
     const run = (args: string[]) =>
       execFileAsync(process.execPath, [cliPath, ...args], { cwd: repoDir, env });

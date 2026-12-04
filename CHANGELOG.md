@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.2.1 — real-world build revalidation
+### Added
+- **OpenCode SDK integration:** `OpenCodeAdapter` now supports running sessions via `@opencode-ai/sdk/v2` against `opencode serve` with CLI fallback (`AFH_OPENCODE_MODE=cli` forces CLI mode).
+
 ### Fixed (found while building a production Next.js storefront through AFH)
 - **R1 — Headless `agy` could not execute tools:** `--mode accept-edits` silently auto-denies `command` and `read_file` in print mode, so every real coding task failed. `AntigravityAdapter` now adds a per-session `--settings` allow-list (`command(*)`, `read_file(*)`) for non-review runs. `--dangerously-skip-permissions` remains gated behind `agentPermissions: "skip"`.
 - **R2 — `afh land` blocked on untracked init artifacts:** the dirty-tree check counted untracked files, including `.afh/` and the `.gitignore` that `afh init` created, so landing failed immediately after initialisation. The check now ignores only `.afh/`, still blocks other tracked/untracked changes, and `afh init` no longer creates a `.gitignore` when the repo has none.

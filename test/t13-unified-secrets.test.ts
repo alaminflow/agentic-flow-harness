@@ -84,5 +84,17 @@ describe('T13: Unified secret patterns', () => {
       '+++ b/lib/db.ts\n+  password: DEFAULT_ADMIN_PASSWORD,'
     );
     assert.equal(constantRef.includes('Generic secret assignment'), false, 'constant reference is not a secret');
+
+    const propRef = scanChangesForSecrets(
+      ['public/app.js'],
+      '+++ b/public/app.js\n+  password: values.password,\n+  apiKey: form.api_key,'
+    );
+    assert.equal(propRef.includes('Generic secret assignment'), false, 'unquoted dotted property reference is not a secret');
+
+    const quotedDottedLiteral = scanChangesForSecrets(
+      ['src/config.ts'],
+      '+++ b/src/config.ts\n+  password: "values.password",'
+    );
+    assert.ok(quotedDottedLiteral.includes('Generic secret assignment'), 'quoted literal must still be flagged');
   });
 });

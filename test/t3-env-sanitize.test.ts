@@ -66,12 +66,16 @@ describe('T3: Scope environment keys per adapter & sanitize review session', () 
       OPENAI_API_KEY: process.env.OPENAI_API_KEY,
       GEMINI_API_KEY: process.env.GEMINI_API_KEY,
       GOOGLE_API_KEY: process.env.GOOGLE_API_KEY,
+      TOKENROUTER_API_KEY: process.env.TOKENROUTER_API_KEY,
+      OPENCODE_CONFIG: process.env.OPENCODE_CONFIG,
       SECRET_UNRELATED: process.env.SECRET_UNRELATED,
     };
     process.env.ANTHROPIC_API_KEY = 'sk-ant-test';
     process.env.OPENAI_API_KEY = 'sk-openai-test';
     process.env.GEMINI_API_KEY = 'gem-test';
     process.env.GOOGLE_API_KEY = 'AIza-test';
+    process.env.TOKENROUTER_API_KEY = 'sk-tokenrouter-test';
+    process.env.OPENCODE_CONFIG = '/tmp/opencode.jsonc';
     process.env.SECRET_UNRELATED = 'should-never-leak';
 
     const db = openDatabase(':memory:');
@@ -105,6 +109,8 @@ describe('T3: Scope environment keys per adapter & sanitize review session', () 
         assert.equal(req.env.OPENAI_API_KEY, undefined);
         assert.equal(req.env.GEMINI_API_KEY, undefined);
         assert.equal(req.env.GOOGLE_API_KEY, undefined);
+        assert.equal(req.env.TOKENROUTER_API_KEY, undefined);
+        assert.equal(req.env.OPENCODE_CONFIG, undefined);
         assert.equal(req.env.SECRET_UNRELATED, undefined);
       }
 
@@ -122,7 +128,23 @@ describe('T3: Scope environment keys per adapter & sanitize review session', () 
       assert.equal(claudeAdapter.requests[0]?.env?.ANTHROPIC_API_KEY, 'sk-ant-test');
       assert.equal(claudeAdapter.requests[0]?.env?.OPENAI_API_KEY, undefined);
       assert.equal(claudeAdapter.requests[0]?.env?.GEMINI_API_KEY, undefined);
+      assert.equal(claudeAdapter.requests[0]?.env?.TOKENROUTER_API_KEY, undefined);
       assert.equal(claudeAdapter.requests[0]?.env?.SECRET_UNRELATED, undefined);
+
+      // opencode adapter: forwards TOKENROUTER_API_KEY and OPENCODE_* while stripping unrelated secrets
+      const opencodeTask = engine.createTask({ projectId: proj.id, title: 'OpenCode env', description: 'D', type: 'feature' });
+      const opencodeAdapter = new EnvCapturingAdapter('opencode');
+      await orchestrator.runTask({
+        taskId: opencodeTask.id,
+        adapter: opencodeAdapter,
+        workspaceMode: 'in-place',
+        homeDir: tmpDir,
+        verificationProfile,
+      });
+      assert.equal(opencodeAdapter.requests.length, 1);
+      assert.equal(opencodeAdapter.requests[0]?.env?.TOKENROUTER_API_KEY, 'sk-tokenrouter-test');
+      assert.equal(opencodeAdapter.requests[0]?.env?.OPENCODE_CONFIG, '/tmp/opencode.jsonc');
+      assert.equal(opencodeAdapter.requests[0]?.env?.SECRET_UNRELATED, undefined);
     } finally {
       db.close();
       for (const [k, v] of Object.entries(prevEnv)) {

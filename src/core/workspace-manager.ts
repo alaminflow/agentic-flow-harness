@@ -31,15 +31,19 @@ const TEST_PATH_RE = /(\.(test|spec)\.[jt]sx?$)|(^|\/)(test|tests|__tests__|spec
 const PLACEHOLDER_VALUE_RE =
   /(example|sample|dummy|placeholder|changeme|change-me|strong-password|weak-password|test-password|test-secret|not-a-real|redacted|your[-_]?password)/i;
 const GENERIC_SECRET_VALUE_RE =
-  /\b(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PASSWORD)\s*[:=]\s*['"]?([^'"\s,;)]+)/i;
+  /\b(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PASSWORD)\s*[:=]\s*(['"]?)([^'"\s,;)]+)/i;
 
-/** `password: DEFAULT_ADMIN_PASSWORD` references a constant — not a leaked value. */
+/** `password: DEFAULT_ADMIN_PASSWORD` or `password: values.password` references a variable/property — not a leaked value. */
 function isGenericSecretReference(content: string): boolean {
   const match = GENERIC_SECRET_VALUE_RE.exec(content);
-  if (!match?.[1]) return false;
-  const value = match[1];
+  if (!match?.[2]) return false;
+  const quote = match[1] ?? '';
+  const value = match[2];
   if (/^[A-Z][A-Z0-9_]*$/.test(value)) return true;
   if (/^(process\.env|import\.meta\.env|env\.|config\.|os\.environ|System\.getenv|Deno\.env)/.test(value)) {
+    return true;
+  }
+  if (!quote && /^[A-Za-z_$][A-Za-z0-9_$]*(?:\??\.[A-Za-z_$][A-Za-z0-9_$]*)+$/.test(value)) {
     return true;
   }
   return value.startsWith('${') || value.startsWith('<');
@@ -132,7 +136,7 @@ export class WorkspaceManager {
     );
     return stdout
       .split('\n')
-      .map((line) => line.trim())
+      .map((line) => line.trimEnd())
       .filter(Boolean)
       .some((line) => {
         const file = line.slice(3).trim();

@@ -207,4 +207,35 @@ describe('T2: Atomic landing (cherry-pick), persist land SHA, afh undo', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('detects unstaged tracked short-name files in hasUncommittedChanges while ignoring .afh/', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'afh-t2-uncommitted-'));
+    const repoDir = path.join(tmpDir, 'repo');
+    const wtBase = path.join(tmpDir, 'wt');
+    fs.mkdirSync(repoDir);
+    initGitRepo(repoDir);
+
+    // Commit a 1-char tracked file so an unstaged modification produces " M a"
+    fs.writeFileSync(path.join(repoDir, 'a'), 'v1\n', 'utf8');
+    execFileSync('git', ['add', 'a'], { cwd: repoDir });
+    execFileSync('git', ['commit', '-m', 'add short file'], { cwd: repoDir });
+
+    const db = openDatabase(':memory:');
+    try {
+      runMigrations(db);
+      const wsMgr = new WorkspaceManager(db, wtBase);
+
+      // Untracked .afh/ alone must not count as uncommitted changes
+      fs.mkdirSync(path.join(repoDir, '.afh'), { recursive: true });
+      fs.writeFileSync(path.join(repoDir, '.afh', 'state.json'), '{}', 'utf8');
+      assert.equal(await wsMgr.hasUncommittedChanges(repoDir), false);
+
+      // Unstaged tracked modification (" M a") must be detected (not mis-sliced by trim().slice(3))
+      fs.writeFileSync(path.join(repoDir, 'a'), 'v2\n', 'utf8');
+      assert.equal(await wsMgr.hasUncommittedChanges(repoDir), true);
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

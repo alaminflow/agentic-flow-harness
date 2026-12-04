@@ -20,7 +20,7 @@ Companion documents: [audit](./2026-12-03-harness-audit.md), [remediation](./202
 | Cart & checkout | localStorage cart, server quote with coupons (`WELCOME10`, `THREAD25`), shipping tiers, 8.25% tax, validated shipping form, guest or signed-in checkout, atomic order + stock decrement |
 | Accounts | Register/login/logout, scrypt password hashing, HMAC-signed session cookie, account order history |
 | Admin | Role-guarded dashboard: revenue/orders/AOV metrics, low-stock inventory, inline price & stock editing, order status updates |
-| Platform | Next.js App Router, route handlers, `node:sqlite`, zod validation, 74 node:test tests, JSON-LD, sitemap, robots, 404/loading/error boundaries, accessible forms, responsive CSS design system, favicon/OG image |
+| Platform | Next.js App Router, route handlers, `node:sqlite`, zod validation, 78 node:test tests, JSON-LD, sitemap, robots, 404/loading/error boundaries, accessible forms, responsive CSS design system, favicon/OG image |
 
 **Live evidence** (headless Chromium against `next start`):
 
@@ -107,7 +107,7 @@ afh ui --port 4399                                          # local dashboard sm
 ## 5. Final state
 
 - AFH: `tsc` clean, **100/100 tests green**, six production fixes with regression tests.
-- Threadline: 12 landed task commits, 74 project tests, typecheck + build green, post-land
+- Threadline: 14 landed task commits, 78 project tests, typecheck + build green, post-land
   verification "All 3 verification check(s) passed", browser and API E2E fully green.
 - The site runs with `cd .bench/shop && npm run build && npm start` (port 3000 by default).
 

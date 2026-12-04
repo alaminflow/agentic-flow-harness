@@ -135,7 +135,6 @@ export function isTsconfigTampered(baseRaw: string | undefined, currentRaw: stri
   for (const flag of TSCONFIG_STRICT_FLAGS) {
     if (baseCo[flag] === true && curCo[flag] !== true) return true;
   }
-  if (baseCo.strict === true && curCo.strict !== true) return true;
   const normalise = (value: unknown): string => (Array.isArray(value) ? JSON.stringify(value) : '');
   if (normalise(base.include) !== normalise(current.include)) return true;
   if (normalise(base.exclude) !== normalise(current.exclude)) return true;
@@ -1012,7 +1011,7 @@ export class Orchestrator {
     const PROVIDER_ENV: Record<string, string[]> = {
       agy: [],
       claude: ['ANTHROPIC_API_KEY'],
-      opencode: ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY'],
+      opencode: ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'TOKENROUTER_API_KEY'],
       mock: [],
     };
     const allowedExact = new Set(BASE_ALLOWED_EXACT);
@@ -1024,7 +1023,7 @@ export class Orchestrator {
     for (const k of extraEnvKeys) {
       if (k) allowedExact.add(k);
     }
-    const ALLOWED_PREFIXES = ['AFH_', 'XDG_', 'LC_'];
+    const ALLOWED_PREFIXES = ['AFH_', 'XDG_', 'LC_', ...(adapterName === 'opencode' ? ['OPENCODE_'] : [])];
     const env: NodeJS.ProcessEnv = {};
     for (const [k, v] of Object.entries(process.env)) {
       if (v === undefined) continue;
@@ -1217,7 +1216,14 @@ export class Orchestrator {
         continue;
       }
       if (modifiedSet.has(file) && testPathRe.test(file)) {
-        tampered.add(file);
+        const baseRef = ws.base_commit ?? 'HEAD';
+        try {
+          await execFileAsync('git', ['cat-file', '-e', `${baseRef}:${file}`], { cwd: ws.path });
+          tampered.add(file);
+        } catch {
+          // Brand-new test file (e.g. intent-to-add from `git add -N` during --review getDiff)
+          // did not exist at baseRef and must not be flagged as tampering.
+        }
         continue;
       }
       if (file === 'package.json' || file.endsWith('/package.json')) {

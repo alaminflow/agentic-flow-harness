@@ -230,6 +230,33 @@ describe('T5: Tamper detection & unconditional empty-diff failure', () => {
         verificationProfile,
       });
       assert.equal(resAdd.status, 'completed');
+
+      // 3. Adding a brand-new test file with --review (which runs getDiff / `git add -N`) must NOT set requires_force_land
+      const tAddReview = engine.createTask({ projectId: proj.id, title: 'Add test with review', description: 'D', type: 'feature', retryBudget: 0 });
+      const addReviewAdapter: AgentAdapter = {
+        name: 'agy',
+        async detectRuntime() { return { name: 'agy', available: true, supportsStreaming: true, supportsCancellation: true }; },
+        async startSession(wd) { return { id: 's-add-rev', runtimeName: 'agy', workingDirectory: wd, startedAt: new Date().toISOString() }; },
+        async executeTask(req) {
+          if (req.prompt.includes('Fresh-Context Code & Integration Review')) {
+            return { sessionId: req.sessionId, success: true, exitCode: 0, output: 'REVIEW_APPROVED', errorOutput: '', durationMs: 1, cancelled: false };
+          }
+          fs.writeFileSync(path.join(req.workingDirectory, 'test', 'brand-new-review.test.js'), 'assert(1 === 1);\n', 'utf8');
+          return { sessionId: req.sessionId, success: true, exitCode: 0, output: 'ok', errorOutput: '', durationMs: 1, cancelled: false };
+        },
+        async cancelSession() { return false; },
+      };
+      const resAddReview = await orchestrator.runTask({
+        taskId: tAddReview.id,
+        adapter: addReviewAdapter,
+        workspaceMode: 'worktree',
+        worktreeBaseDir: path.join(tmpDir, 'wt3'),
+        homeDir: tmpDir,
+        review: true,
+        verificationProfile,
+      });
+      assert.equal(resAddReview.status, 'completed');
+      assert.equal(repos.runs.findById(resAddReview.runId)?.requires_force_land, 0);
     } finally {
       db.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });

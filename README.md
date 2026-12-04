@@ -1,6 +1,6 @@
 # AlaminFlow Engineering Harness (AFH)
 
-[![Node.js](https://img.shields.io/badge/node-%3E%3D22.0.0-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![Node.js](https://img.shields.io/badge/node-%3E%3D22.13.0-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![SQLite](https://img.shields.io/badge/SQLite-node%3Asqlite-003B57?logo=sqlite&logoColor=white)](https://nodejs.org/api/sqlite.html)
 
@@ -34,7 +34,7 @@ Running an AI coding agent directly in your repository leaves you with no task h
 - **Independent verification:** Agents cannot mark a task complete by assertion alone — AFH runs your real `typecheck`, `lint`, `build`, and `test` commands and feeds concrete failures back into bounded retries.
 - **Git worktree isolation:** Code tasks run in isolated git worktrees (`--worktree` by default) so your main working tree stays clean until you review `afh diff` and apply with `afh land`.
 - **Agent-agnostic:** Switch between `agy`, `opencode`, and `claude` per repo or per run without changing your workflow.
-- **Zero external infra:** Built on TypeScript, Node.js (`>= 22`), and built-in `node:sqlite` — no Docker, Redis, or cloud database required.
+- **Zero external infra:** Built on TypeScript, Node.js (`>= 22.13.0`), and built-in `node:sqlite` — no Docker, Redis, or cloud database required.
 
 ---
 
@@ -42,11 +42,11 @@ Running an AI coding agent directly in your repository leaves you with no task h
 
 | Capability | Status | Details |
 |---|---|---|
-| **Runtime Adapters** | Built | `agy` (default), `opencode`, `claude`, `mock` via `AdapterRegistry` (with `--json-schema`, `--print-timeout`, token/cost usage tracking) |
+| **Runtime Adapters** | Built | `agy` (default), `opencode` (`@opencode-ai/sdk/v2` + CLI fallback via `AFH_OPENCODE_MODE=cli`), `claude`, `mock` via `AdapterRegistry` (with `--json-schema`, `--print-timeout`, token/cost usage tracking) |
 | **Git Worktree Isolation** | Built | Automatic worktree creation, `workspaceSetup` (`copyFiles` + `commands`), tracked + untracked `diff`, atomic `cherry-pick` `land`, `undo`, & `discard` |
 | **Independent Verifier** | Built | Auto-detects scripts (`typecheck`, `lint`, `build`, `test`, `pytest`, `cargo test`, `go test`), `verificationFailFast`, 300s default timeout, failure classification |
 | **Orchestrator & Resume** | Built | Crash-safe atomic task claiming, 15s heartbeat, `plan`, `run`, `auto --parallel N` (continuous DAG pool), `quick`, `resume`, `stop`, `doctor --fix`, Markdown reports |
-| **Policy & Approvals** | Built | Workspace path-traversal guard, hard-denied commands, `autoAllowCommands`, tamper detection, read-only `--review` gate, approval queue |
+| **Trust, Sandboxing & Gates** | Built | Repo config fingerprinting (`afh trust`), optional Linux `bwrap` sandbox, workspace path-traversal guard, tamper detection, read-only `--review` gate, approval queue |
 | **Context, Memory & Workflows** | Built | Byte-bounded git-aware context, approved `MemoryStore`, 7 built-in workflows, `.afh/skills/` loader, per-task-type `modelRouting` |
 | **CLI & Local Web Dashboard** | Built | Global `afh` CLI (`--json` supported) + `afh ui` dashboard on `127.0.0.1:4310` with live SSE output streaming & token/cost metrics |
 | **MCP Integrations** | Built | `McpRegistry` (`~/.afh/mcp.json` + `.afh/mcp.json`), templates (`context7`, `playwright`, `postgres`, `sqlite`, `github`), `afh mcp sync` |
@@ -66,8 +66,7 @@ Orchestrator
   ├── ProjectRegistry & Layered Config (~/.afh/config.json + .afh/config.json)
   ├── ContextEngine + MemoryStore + Workflow/Skill Loader
   ├── WorkspaceManager (isolated git worktree)
-  ├── AgentAdapter (agy | opencode | claude | mock)
-  ├── ToolRegistry + PolicyEngine (allow / require_approval / deny)
+  ├── AgentAdapter (agy | opencode | claude | mock subprocesses + optional bwrap)
   ├── Verifier (independent command checks + failure classification)
   └── RunReporter (Markdown reports + SQLite artifacts & events)
 ```
@@ -76,7 +75,7 @@ Orchestrator
 
 ## Prerequisites
 
-- **Node.js** `>= 22.0.0` (tested on `v24.19.0`)
+- **Node.js** `>= 22.13.0` (tested on `v24.19.0`)
 - **npm** `>= 10`
 - **Git**
 - At least one supported agent CLI installed on `PATH`:
@@ -112,7 +111,7 @@ afh doctor
 cd ~/projects/my-fullstack-app
 afh init
 ```
-`afh init` registers the repository, detects your package manager (`pnpm`, `yarn`, `bun`, `npm`, `pip`, `cargo`, `go`) and frameworks (`nextjs`, `react`, `vue`, `svelte`, `express`, `fastify`, `nestjs`, `hono`, `prisma`, `drizzle`, `tailwindcss`, `fastapi`, `django`), scaffolds `.afh/config.json`, and adds `.afh/` to `.gitignore`.
+`afh init` registers the repository, detects your package manager (`pnpm`, `yarn`, `bun`, `npm`, `pip`, `cargo`, `go`) and frameworks (`nextjs`, `react`, `vue`, `svelte`, `express`, `fastify`, `nestjs`, `hono`, `prisma`, `drizzle`, `tailwindcss`, `fastapi`, `django`), and scaffolds and auto-trusts `.afh/config.json` (adding `.afh/` to `.gitignore` only if a `.gitignore` already exists).
 
 ### 2. Delegate Work (or Auto-Generate Tasks from a Spec)
 ```bash
@@ -168,6 +167,7 @@ afh ui                   # Open local web dashboard at http://127.0.0.1:4310
 | Command | Description |
 |---|---|
 | `afh init [--name <name>] [--path <dir>]` | Initialize repo, detect stack, scaffold `.afh/config.json` |
+| `afh trust [--path <dir>]` | Inspect and approve executable settings in `.afh/config.json` |
 | `afh intake <spec-file> [--dry-run] [--adapter ...]` | Decompose an approved spec/PRD into bounded tasks & dependencies |
 | `afh project add <path> \| list \| show [id] \| analyze [path]` | Manage registered repositories |
 | `afh task create --title "..." [--type ...] [--criteria ...] [--priority N] [--depend <id>]` | Create a bounded task |
@@ -182,7 +182,7 @@ afh ui                   # Open local web dashboard at http://127.0.0.1:4310
 | `afh stop <runId>` | Cancel an active run |
 | `afh verify [--project <name>]` | Run configured verification checks standalone |
 | `afh diff <runId>` | Show git diff from a run's worktree |
-| `afh land <runId> [--commit] [--force]` | Atomically cherry-pick worktree changes to repository and clean up |
+| `afh land <runId> [--commit] [--force] [--allow-dirty] [--allow-tampered] [--allow-secrets] [--allow-unverified]` | Atomically cherry-pick worktree changes to repository and clean up |
 | `afh undo <runId>` | Revert a landed commit for a run |
 | `afh discard <runId>` | Remove worktree and delete temporary branch |
 | `afh approve list \| accept <id> \| deny <id>` | Manage pending policy approvals |
@@ -207,7 +207,7 @@ Merged in order (later overrides earlier):
 1. **Defaults:** `defaultAdapter: "agy"`, `defaultWorkspaceMode: "worktree"`, `defaultRetryBudget: 2`, `defaultTimeoutMs: 900000`, `verificationFailFast: false`, `uiPort: 4310`
 2. **Global:** `~/.afh/config.json`
 3. **Project:** `<repo>/.afh/config.json`
-4. **Environment:** `AFH_HOME`, `AFH_DB_PATH`, `AFH_ADAPTER`, `AFH_MODEL`, `AFH_LOG_LEVEL`, `AFH_LOG_JSON`, `AFH_UI_PORT`
+4. **Environment:** `AFH_HOME`, `AFH_DB_PATH`, `AFH_ADAPTER`, `AFH_MODEL`, `AFH_LOG_LEVEL`, `AFH_LOG_JSON`, `AFH_UI_PORT`, `AFH_WORKTREE_DIR`, `AFH_TRUST_REPO_CONFIG`, `AFH_AGENT_PERMISSIONS`, `AFH_SANDBOX`, `AFH_OPENCODE_MODE` (`cli` forces CLI mode instead of `@opencode-ai/sdk/v2`)
 
 ```json
 {
