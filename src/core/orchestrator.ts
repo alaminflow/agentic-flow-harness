@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -188,22 +188,39 @@ export function tokenizeCommand(input: string): string[] {
 }
 
 function getPidStartTime(pid: number): string | undefined {
-  if (process.platform !== 'linux') return undefined;
-  try {
-    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
-    const rparen = stat.lastIndexOf(')');
-    if (rparen === -1) return undefined;
-    const fields = stat.slice(rparen + 2).trim().split(/\s+/);
-    return fields[19]; // Field 22 (starttime) minus 3 (pid, comm, state-index)
-  } catch {
-    return undefined;
+  if (process.platform === 'linux') {
+    try {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+      const rparen = stat.lastIndexOf(')');
+      if (rparen === -1) return undefined;
+      const fields = stat.slice(rparen + 2).trim().split(/\s+/);
+      return fields[19]; // Field 22 (starttime) minus 3 (pid, comm, state-index)
+    } catch {
+      return undefined;
+    }
   }
+  if (process.platform === 'darwin' || process.platform === 'freebsd' || process.platform === 'openbsd' || process.platform === 'netbsd') {
+    try {
+      const out = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
+        encoding: 'utf8',
+        timeout: 2000,
+      })
+        .trim()
+        .replace(/\s+/g, ' ');
+      return out || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
 }
 
 function parsePidFile(pidFile: string): { pid: number; startTime?: string } | undefined {
   if (!fs.existsSync(pidFile)) return undefined;
   const raw = fs.readFileSync(pidFile, 'utf8').trim();
-  const [pidStr, startTime] = raw.split(':');
+  const colonIdx = raw.indexOf(':');
+  const pidStr = colonIdx === -1 ? raw : raw.slice(0, colonIdx);
+  const startTime = colonIdx === -1 ? undefined : raw.slice(colonIdx + 1).trim();
   const pid = Number(pidStr);
   if (!Number.isInteger(pid) || pid <= 0) return undefined;
   return { pid, ...(startTime ? { startTime } : {}) };
