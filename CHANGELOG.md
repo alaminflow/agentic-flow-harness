@@ -11,6 +11,7 @@
 - **R4 — Secret scanner false positives blocked landing:** placeholder passwords in test fixtures and constant references such as `password: DEFAULT_ADMIN_PASSWORD` were flagged as leaked secrets. Generic-assignment findings are now allow-listed for test paths, obvious fixture values, and constant/env references; high-confidence token shapes are still flagged everywhere. Added regression tests.
 - **R6 — Read-only review gate was unusable with real `agy`:** the reviewer ran `--mode plan` without the headless allow-rule, so `command(Bash)` was auto-denied, the reviewer produced no `REVIEW_APPROVED`, and every `--review` run failed after retries. Review sessions now receive the same `command(*)`/`read_file(*)` allow-list; `--mode plan` still blocks edits and the orchestrator still fails closed if the worktree changes during review.
 - **R5 — Land failure destroyed verified work:** when `afh auto --land` could not land a completed run, it marked the run and task failed. Landing failures now keep the task/run completed, emit a `land.failed` event, stop the queue with `land_failed`, and print the exact `afh land <runId>` remediation command.
+- **Cross-platform PID start-time guard (`macos-latest` CI):** `getPidStartTime()` now falls back to `ps -o lstart= -p <pid>` on macOS and BSDs (alongside `/proc/<pid>/stat` on Linux), and `parsePidFile()` splits on the first `:` so `lstart` timestamps containing colons are preserved.
 
 ## 0.2.0
 ### Security & Reliability (P0)

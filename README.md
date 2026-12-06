@@ -177,7 +177,7 @@ afh ui                   # Open local web dashboard at http://127.0.0.1:4310
 | `afh next` | Show the next ready task (all dependencies completed) |
 | `afh run [taskId] [--adapter agy\|opencode\|claude\|mock] [--model <m>] [--workflow <w>] [--worktree\|--in-place] [--review]` | Execute task (omit `taskId` to auto-run next ready task) |
 | `afh auto [--limit N] [--parallel N] [--land] [--commit] [--review]` | Run ready tasks via continuous DAG worker pool (`--parallel > 1` requires worktree mode) |
-| `afh quick "<prompt>" [options]` | Create and run a task in one command |
+| `afh quick "<prompt>" [options]` | Create and run a task in one command (pass `--type research` for non-editing runs; code types require a non-empty diff) |
 | `afh resume <runId> [--adapter ...]` | Resume a failed or interrupted run from its last checkpoint/worktree |
 | `afh stop <runId>` | Cancel an active run |
 | `afh verify [--project <name>]` | Run configured verification checks standalone |
@@ -219,7 +219,6 @@ Merged in order (later overrides earlier):
     "feature": "gemini-2.5-pro",
     "documentation": "gemini-2.5-flash"
   },
-  "extraEnvKeys": ["CUSTOM_API_TOKEN"],
   "workspaceSetup": {
     "copyFiles": [".env.example"],
     "commands": [{ "command": "pnpm", "args": ["install", "--frozen-lockfile"] }]
@@ -230,6 +229,7 @@ Merged in order (later overrides earlier):
   ]
 }
 ```
+> **Note:** Security-sensitive keys (`extraEnvKeys`, `agentPermissions`, `sandbox`) are **global-only** (`~/.afh/config.json`) and ignored in repository `.afh/config.json` files.
 
 ### Custom Skills
 AFH loads `.md` and `.json` skill files from:
@@ -274,5 +274,7 @@ All 17 specification phases, 11 daily-driver milestones, and v0.2.0 hardening ti
 - [Architecture Overview](./docs/architecture.md)
 - [ADR 0001: Core Stack](./docs/adr/0001-core-stack.md)
 - [Master System Specification](./AFH_Master_System_Specification.md)
+- [Harness Audit & Remediation](./docs/audit/2026-12-03-harness-audit.md)
+- [Real-World Revalidation Ledger](./docs/audit/2026-12-03-real-world-revalidation.md)
 - [Changelog](./CHANGELOG.md)
 - [Security Policy](./SECURITY.md)

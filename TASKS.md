@@ -25,12 +25,19 @@
 - [x] Phase 16 — Local HTTP UI server (`127.0.0.1`)
 - [x] Phase 17 — Hardening & SQLite backup/restore verification
 
-## Daily-Driver Completion Milestones (M1–M8)
+## Daily-Driver Completion Milestones (M1–M11)
 - [x] **M1** — Layered config (`~/.afh/config.json` + `.afh/config.json` + env), secret redaction, full-stack repo profiling & `initProject`
-- [x] **M2** — Production adapters (`OpenCodeAdapter` v2, `ClaudeCodeAdapter`, `AntigravityAdapter`), `AdapterRegistry` & `SessionRepository`
+- [x] **M2** — Production adapters (`OpenCodeAdapter` via `@opencode-ai/sdk/v2` + CLI fallback, `ClaudeCodeAdapter`, `AntigravityAdapter`), `AdapterRegistry` & `SessionRepository`
 - [x] **M3** — Prompt assembly (`buildExecutionPrompt`), git-aware `ContextEngine`, approved memory injection & disk skill loader
 - [x] **M4** — Git worktree diff/land/cleanup, dirty-repo protection & `PolicyEngine` `autoAllowCommands` / pending approvals
 - [x] **M5** — `Orchestrator` v2 (`planTask`, worktree-isolated `runTask`, `resumeRun`, `stopRun`, `RunReporter` Markdown artifacts)
 - [x] **M6** — Complete daily-driver `afh` CLI (`init`, `project`, `task`, `plan`, `run`, `quick`, `resume`, `stop`, `verify`, `diff`, `land`, `discard`, `approve`, `memory`, `workflow`, `logs`, `report`, `status`, `doctor`, `ui`)
 - [x] **M7** — Local Web Dashboard (`src/ui/dashboard.ts`, `src/ui/server.ts`) with tasks, runs inspector, and approval queue
 - [x] **M8** — Full-stack CLI E2E benchmark (`test/m8-e2e-fullstack.test.ts`), global `npm link`, and complete documentation
+- [x] **M9** — Spec intake (`afh intake <spec-file>`) decomposing Markdown specs into dependency-ordered SQLite tasks
+- [x] **M10** — MCP registry, template sync (`afh mcp`), and prompt injection
+- [x] **M11** — Autonomous queue runner (`afh next`, `afh auto --parallel N` continuous DAG pool)
+
+## Hardening & Revalidation (v0.2.0 – v0.2.1)
+- [x] **v0.2.0 (T1–T14)** — Crash-safe runs & cross-platform PID reconciliation, atomic `cherry-pick` landing + `afh undo`, scoped env & read-only `--review` gate, tamper detection, verifier hardening, live SSE output, token/cost tracking, and unified secret patterns
+- [x] **v0.2.1** — Real-world Next.js + OpenCode SDK v2 (`@opencode-ai/sdk/v2` + `opencode serve`) revalidation, semantic `tsconfig.json` tamper check, and macOS/BSD `ps lstart` PID recycling guard

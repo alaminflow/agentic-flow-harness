@@ -17,7 +17,6 @@ AFH merges configuration in order (highest priority last):
     "feature": "gemini-2.5-pro",
     "documentation": "gemini-2.5-flash"
   },
-  "extraEnvKeys": ["CUSTOM_API_TOKEN"],
   "workspaceSetup": {
     "copyFiles": [".env.example"],
     "commands": [{ "command": "pnpm", "args": ["install", "--frozen-lockfile"] }]
@@ -48,7 +47,7 @@ AFH merges configuration in order (highest priority last):
 - `afh next` — Show the next ready task (all dependencies completed).
 - `afh run [taskId] [--adapter opencode|claude|agy|mock] [--model <m>] [--workflow <w>] [--worktree|--in-place] [--worktree-dir <dir>] [--review] [--trust-repo-config]` — Execute a task (omit `taskId` to run the next ready task).
 - `afh auto [--limit N] [--parallel N] [--land] [--commit] [--review]` — Run ready tasks via continuous DAG worker pool (`--parallel > 1` requires worktree mode).
-- `afh quick "<prompt>" [options]` — Create and run a bounded task in one step.
+- `afh quick "<prompt>" [--type <type>] [--adapter ...] [--model <m>] [--worktree|--in-place] [--review]` — Create and run a bounded task in one step (`--type` defaults to `feature`, which requires a non-empty diff; use `--type research` for non-editing runs).
 - `afh resume <runId>` — Resume a failed or interrupted run using its last checkpoint and active worktree.
 - `afh stop <runId>` — Stop an active run.
 - `afh verify [--project <name>]` — Run verification checks standalone.
